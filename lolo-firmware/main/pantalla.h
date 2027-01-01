@@ -5,7 +5,10 @@
 #define LADO 466
 typedef struct { uint16_t cp; int8_t x, y; uint8_t w, h, av; uint32_t off; } glifo_t;
 typedef struct { const uint8_t *px; const glifo_t *g; int n; int centro; } fuente_t;
-typedef enum { A_REPOSO, A_ESCUCHA, A_PIENSA, A_HABLA, A_FELIZ, A_DUERME, A_MIRA, A_MAREO, A_TOTAL } anim_t;
+typedef struct { const uint8_t *px; int lado; } icono_t;          /* RGB565 y transparencia */
+typedef struct { int x, y, pct, alfa; const icono_t *ic; } adorno_t;
+typedef struct { int ini, total, lleno; uint32_t rgb, fondo; } tramo_t;      /* grados desde arriba, sentido horario */
+typedef enum { A_REPOSO, A_ESCUCHA, A_PIENSA, A_HABLA, A_FELIZ, A_DUERME, A_MIRA, A_MAREO, A_COME, A_TRISTE, A_MIMO, A_TOTAL } anim_t;
 
 esp_err_t pantalla_init(void);
 void pantalla_brillo(int pct);
@@ -24,11 +27,17 @@ void pantalla_texto(int y, const char *s, const fuente_t *f, uint32_t rgb);
 void pantalla_texto_largo(int y, const char *s, const fuente_t *f, uint32_t rgb, uint32_t ms);
 /* Arco del borde, en grados desde arriba y en sentido horario. ancho = 0 lo borra. */
 void pantalla_arco(int inicio, int ancho, uint32_t rgb);
+/* Lo que se dibuja encima del personaje desde el proximo cuadro. n = 0 lo quita. */
+void pantalla_adornos(const adorno_t *a, int n);
+/* Boton redondo de radio r con un icono; pct es el tamano del icono. */
+void pantalla_boton(int cx, int cy, int r, uint32_t fondo, const icono_t *ic, int pct);
+void pantalla_tramos(const tramo_t *a, int n);
 void pantalla_qr(const char *texto);
 /* Lienzo: se dibuja todo y se envia de una vez con lienzo_enviar(). Lo que cae fuera se recorta. */
 void lienzo_borrar(void);
 void lienzo_texto(int cx, int y, const char *s, const fuente_t *f, uint32_t rgb, uint32_t fondo);
 void lienzo_disco(int cx, int cy, int r, uint32_t rgb);
+void lienzo_icono(int cx, int cy, const icono_t *ic, int pct, int alfa);
 void lienzo_barra(int x, int y, int w, int h, uint32_t rgb);
 /* Anillo del borde: el tramo entero en color fondo y encima los primeros 'ancho' grados en rgb. */
 void lienzo_anillo(int inicio, int ancho, uint32_t rgb, int total, uint32_t fondo);

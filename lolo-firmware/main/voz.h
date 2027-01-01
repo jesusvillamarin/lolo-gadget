@@ -9,6 +9,8 @@ voz_t voz_estado(void);
 void voz_dormir(bool si);                    /* apaga el audio mientras la pantalla esta apagada */
 /* Empieza a escuchar; si estaba hablando, se calla. false si no hay servidor. */
 bool voz_escuchar(void);
+/* Graba sin enviar nada a internet; al soltar, la placa misma lo repite con voz aguda. */
+bool voz_eco(void);
 void voz_soltar(void);
 /* Cuanto lleva sin decir palabras nuevas, segun el servidor (0 sin conexion), y si ya dijo alguna en este turno. */
 uint32_t voz_silencio(void);
@@ -17,6 +19,8 @@ void voz_cancelar(void);
 void voz_volumen(int pct);
 void voz_microfono(int nivel);               /* sensibilidad: 0 baja, 1 media, 2 alta */
 void voz_tono(void);                         /* un toque corto, para oir el volumen elegido */
+typedef struct { int16_t hz, ms; } nota_t;   /* hz 0 = silencio, negativo = ruido (mas cerca de 0, mas grave) */
+void voz_melodia(const nota_t *n, int cuantas);      /* n debe seguir existiendo mientras suena */
 void voz_muestra(void);                      /* presenta la voz elegida en los ajustes */
 bool voz_pedir(const char *json);            /* orden suelta al servidor; false si no hay conexion */
 bool voz_olvido(void);                       /* true una vez, cuando el servidor borro la memoria */

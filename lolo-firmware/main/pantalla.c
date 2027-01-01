@@ -91,9 +91,29 @@ static void orden(int c) { esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (c << 
 void pantalla_dormir(void) { orden(0x28); orden(0x10); }        /* conserva la configuracion */
 void pantalla_despertar(void) { orden(0x11); }
 void pantalla_mostrar(void) { orden(0x29); }
+#define MAX_ADORNOS 10
+static adorno_t s_ad[MAX_ADORNOS];
+static int s_nad, s_nad_antes;
+/* Dibuja un icono sobre una imagen de ancho x alto. */
+static void estampar(uint16_t *d, int ancho, int alto, int cx, int cy, const icono_t *ic, int pct, int alfa)
+{
+    int l = ic->lado * pct / 100, x0 = cx - l / 2, y0 = cy - l / 2;
+    if (l < 2) return;
+    for (int j = 0; j < l; j++) for (int i = 0; i < l; i++) {
+        int X = x0 + i, Y = y0 + j;
+        if (X < 0 || X >= ancho || Y < 0 || Y >= alto) continue;
+        const uint8_t *p = ic->px + (j * ic->lado / l * ic->lado + i * ic->lado / l) * 3;
+        int a = p[2] * alfa / 255;
+        if (!a) continue;
+        int s = p[0] << 8 | p[1], f = __builtin_bswap16(d[Y * ancho + X]);
+        int r = ((s >> 11) * a + (f >> 11) * (255 - a)) / 255, g = ((s >> 5 & 63) * a + (f >> 5 & 63) * (255 - a)) / 255, b = ((s & 31) * a + (f & 31) * (255 - a)) / 255;
+        d[Y * ancho + X] = __builtin_bswap16(r << 11 | g << 5 | b);
+    }
+}
+void pantalla_adornos(const adorno_t *a, int n) { s_nad = n > MAX_ADORNOS ? MAX_ADORNOS : n; if (s_nad) memcpy(s_ad, a, s_nad * sizeof *a); }
 static bool cuadro(int k)
 {
-    if (k == s_antes) return true;
+    if (k == s_antes && !s_nad && !s_nad_antes) return true;
     jpeg_dec_io_t io = { .inbuf = (uint8_t *)s_pak + s_cab->datos + s_ind[k].off, .inbuf_len = s_ind[k].len, .outbuf = s_img };
     jpeg_dec_header_info_t inf;
     if (jpeg_dec_parse_header(s_jpg, &io, &inf) != JPEG_ERR_OK || inf.width != s_cab->w || inf.height != s_cab->h ||
@@ -101,7 +121,8 @@ static bool cuadro(int k)
         ESP_LOGE(TAG, "cuadro %d ilegible", k);
         return false;
     }
-    s_antes = k;
+    s_antes = k; s_nad_antes = s_nad;
+    for (int i = 0; i < s_nad; i++) estampar((uint16_t *)s_img, s_cab->w, s_cab->h, s_ad[i].x - s_cab->x, s_ad[i].y - s_cab->y, s_ad[i].ic, s_ad[i].pct, s_ad[i].alfa);
     xSemaphoreTake(s_te, 0);
     xSemaphoreTake(s_te, pdMS_TO_TICKS(20));     /* empieza con el barrido, para no partir la imagen */
     enviar((uint16_t *)s_img, s_cab->w, s_cab->x, s_cab->y, s_cab->w, s_cab->h);
@@ -184,6 +205,7 @@ void pantalla_texto_largo(int y, const char *s, const fuente_t *f, uint32_t rgb,
     }
     enviar_fb(cx0, y0, cw, alto);
 }
+static void orillas(void);
 void pantalla_arco(int inicio, int ancho, uint32_t rgb)
 {
     inicio = ((inicio % 360) + 360) % 360;
@@ -193,6 +215,10 @@ void pantalla_arco(int inicio, int ancho, uint32_t rgb)
         bool si = ((p->ang - a0) & 0xFFFF) < aw;
         s_fb[p->y * LADO + p->x] = si ? color(rgb, p->alfa) : 0;
     }
+    orillas();
+}
+static void orillas(void)
+{
     for (int y = 0; y < LADO; y += 16) {           /* solo las orillas que ocupa el anillo */
         int h = y + 16 > LADO ? LADO - y : 16;
         int d1 = abs(y - LADO / 2), d2 = abs(y + h - LADO / 2), lejos = d1 > d2 ? d1 : d2, cerca = d1 < d2 ? d1 : d2;
@@ -205,6 +231,26 @@ void pantalla_arco(int inicio, int ancho, uint32_t rgb)
         enviar_fb(x0, y, w, h);
         enviar_fb(LADO - x0 - w, y, w, h);
     }
+}
+void pantalla_tramos(const tramo_t *a, int n)
+{
+    for (int i = 0; i < s_nanillo; i++) {
+        anillo_t *p = &s_anillo[i];
+        uint16_t c = 0;
+        for (int k = 0; k < n; k++) {
+            int g = ((p->ang * 360 >> 16) - a[k].ini + 720) % 360;
+            if (g < a[k].total) { c = color(g < a[k].lleno ? a[k].rgb : a[k].fondo, p->alfa); break; }
+        }
+        s_fb[p->y * LADO + p->x] = c;
+    }
+    orillas();
+}
+void lienzo_icono(int cx, int cy, const icono_t *ic, int pct, int alfa) { estampar(s_fb, LADO, LADO, cx, cy, ic, pct, alfa); }
+void pantalla_boton(int cx, int cy, int r, uint32_t fondo, const icono_t *ic, int pct)
+{
+    lienzo_disco(cx, cy, r, fondo);
+    lienzo_icono(cx, cy, ic, pct, 255);
+    enviar_fb((cx - r) & ~1, (cy - r) & ~1, (r * 2 + 3) & ~1, (r * 2 + 3) & ~1);
 }
 const fuente_t *fuente_titulo(void) { return &F_TITULO; }
 const fuente_t *fuente_grande(void) { return &F_GRANDE; }
@@ -233,12 +279,22 @@ void lienzo_texto(int cx, int y, const char *s, const fuente_t *f, uint32_t rgb,
 }
 void lienzo_disco(int cx, int cy, int r, uint32_t rgb)
 {
-    if (cx + r < 0 || cx - r >= LADO) return;
-    for (int j = -r; j <= r; j++) for (int i = -r; i <= r; i++) {
-        int X = cx + i, Y = cy + j, d2 = i * i + j * j;
-        if (X < 0 || X >= LADO || Y < 0 || Y >= LADO || d2 > r * r) continue;
-        float borde = d2 > (r - 1) * (r - 1) ? r - sqrtf(d2) : 1;
-        s_fb[Y * LADO + X] = color(rgb, borde * 255);
+    uint16_t c = color(rgb, 255);
+    for (int j = -r; j <= r; j++) {
+        int Y = cy + j;
+        if (Y < 0 || Y >= LADO) continue;
+        float m = sqrtf(r * r - j * j);      /* medio ancho de esta fila */
+        int lleno = m;
+        for (int i = -lleno - 1; i <= lleno + 1; i++) {
+            int X = cx + i;
+            if (X < 0 || X >= LADO) continue;
+            uint16_t *p = &s_fb[Y * LADO + X];
+            float borde = abs(i) < lleno - 2 && abs(j) < r - 2 ? 1 : r + .5f - sqrtf(i * i + j * j);
+            if (borde >= 1) { *p = c; continue; }
+            if (borde <= 0) continue;
+            int f = __builtin_bswap16(*p), a = borde * 255;      /* la orilla se mezcla con lo que haya debajo */
+            *p = mezcla(rgb, (f >> 11) << 19 | (f >> 5 & 63) << 10 | (f & 31) << 3, a);
+        }
     }
 }
 void lienzo_barra(int x, int y, int w, int h, uint32_t rgb)

@@ -13,6 +13,7 @@
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_websocket_client.h"
 #include "esp_wifi.h"
@@ -47,7 +48,10 @@ static volatile float s_refuerzo;            /* dB que se suman por programa, en
 static volatile bool s_tono, s_muestra, s_pide_muestra, s_olvido;
 static volatile int s_orden = -1, s_orden_v;
 static volatile bool s_dormida, s_q_oreja, s_q_boca;      /* audio apagado para ahorrar bateria */
-static volatile bool s_callada;
+static volatile bool s_callada, s_local;      /* s_local: el turno es un eco y no sale de la placa */
+static const nota_t PITIDO[] = { { 880, 120 } };
+static const nota_t *volatile s_mel = PITIDO;
+static volatile int s_mel_n = 1;
 static TaskHandle_t s_oreja;
 static char s_pedido[96], s_aviso[160];
 static volatile uint32_t s_desde, s_inicio, s_palabra;      /* s_palabra: la ultima vez que dijo algo, o que empezo a oirse */
@@ -62,15 +66,17 @@ uint32_t voz_silencio(void) { uint32_t p = s_palabra; return s_hay_ws && s_estad
 bool voz_dijo_algo(void) { return s_dijo; }
 void voz_volumen(int p)
 {
+    if (AJ.juguete && p > 70) p = 70;        /* oidos pequenos */
     s_refuerzo = p > 70 ? (p - 70) * 0.4f : 0;
     if (s_spk) esp_codec_dev_set_out_vol(s_spk, p);
 }
 void voz_microfono(int n) { if (s_mic) esp_codec_dev_set_in_gain(s_mic, n == 0 ? 24 : n == 1 ? 30 : 36); }
-void voz_tono(void) { if (s_estado == VOZ_NADA) s_tono = true; }
+void voz_melodia(const nota_t *n, int k) { if (s_estado == VOZ_NADA && !s_dormida) { s_mel = n; s_mel_n = k; s_tono = true; } }
+void voz_tono(void) { voz_melodia(PITIDO, 1); }
 void voz_muestra(void)
 {
     if (!s_hay_ws || !s_spk || s_estado == VOZ_ESCUCHA || s_estado == VOZ_PIENSA) return;
-    s_callar = true; s_completa = false; s_oyo = false; s_muestra = true; s_desde = ahora();
+    s_callar = true; s_completa = false; s_oyo = false; s_muestra = true; s_local = false; s_desde = ahora();
     s_estado = VOZ_PIENSA; s_pide_muestra = true;
 }
 bool voz_pedir(const char *j)
@@ -131,9 +137,9 @@ static int adpcm_cierra(adpcm_t *e, int m)
 }
 static adpcm_t s_cod, s_dec;
 
-bool voz_escuchar(void)
+#define ECO_MAX (HZ / 2 * 12)
+static bool grabar(bool local)
 {
-    if (!s_mic || red_estado() != RED_LISTA) return false;
     s_estado = VOZ_NADA;
     s_grabando = false;
     vTaskDelay(pdMS_TO_TICKS(25));           /* deja que la oreja termine el tramo anterior */
@@ -141,10 +147,13 @@ bool voz_escuchar(void)
     xSemaphoreTake(s_llave, portMAX_DELAY); s_oido[0] = s_error[0] = 0; xSemaphoreGive(s_llave);
     s_soltado = false; s_completa = false; s_oyo = false; s_muestra = s_pide_muestra = false; s_desde = s_inicio = s_palabra = ahora(); s_dijo = false;
     s_rec_n = 0; s_pico = 0; s_cod = (adpcm_t){0}; s_turno++;
+    s_local = local;                         /* antes de s_estado: el cartero decide con esto si envia */
     s_estado = VOZ_ESCUCHA;
     s_grabando = true;
     return true;
 }
+bool voz_escuchar(void) { return s_mic && red_estado() == RED_LISTA && grabar(false); }
+bool voz_eco(void) { return s_mic && s_spk && grabar(true); }
 void voz_soltar(void)
 {
     if (s_estado != VOZ_ESCUCHA) return;
@@ -156,7 +165,7 @@ void voz_soltar(void)
 void voz_cancelar(void)
 {
     s_grabando = false; s_soltado = false; s_callar = true;
-    if (s_estado != VOZ_NADA && s_hay_ws) mandar("{\"t\":\"cancelar\"}");
+    if (s_estado != VOZ_NADA && s_hay_ws && !s_local) mandar("{\"t\":\"cancelar\"}");
     s_estado = VOZ_NADA;
 }
 static int fuerza(const int16_t *m, int n)
@@ -183,10 +192,42 @@ static void oreja(void *a)
         if (s_rec_n + TRAMO / 2 <= f1 - f0) { memcpy(s_rec + s_rec_n, f0 + s_rec_n, TRAMO / 2); s_rec_n += TRAMO / 2; }
         continue;
 #endif
-        if (s_rec_n + TRAMO / 2 > GRABA_MAX) continue;
+        if (s_rec_n + TRAMO / 2 > (s_local ? ECO_MAX : GRABA_MAX)) continue;
         for (int i = 0; i < TRAMO; i += 2) { int a4 = adpcm_cierra(&s_cod, m[i]); s_rec[s_rec_n + i / 2] = a4 | adpcm_cierra(&s_cod, m[i + 1]) << 4; }
         s_rec_n += TRAMO / 2;
     }
+}
+/* Repite lo grabado, sin los silencios de las puntas y mas agudo. */
+static void remedar(void)
+{
+    static int16_t x[TRAMO], o[TRAMO];
+    const int b = TRAMO / 2, total = s_rec_n / b;
+    uint32_t turno = s_turno;
+    int ini = -1, fin = 0, no = 0;
+    adpcm_t d = { 0 };
+#define SIGUE (turno == s_turno && s_estado == VOZ_PIENSA)
+    for (int k = 0; k < total; k++) {
+        if (!SIGUE) return;
+        for (int i = 0; i < b; i++) { uint8_t c = s_rec[k * b + i]; x[2 * i] = adpcm_abre(&d, c & 15); x[2 * i + 1] = adpcm_abre(&d, c >> 4); }
+        if (fuerza(x, TRAMO) > 8) { if (ini < 0) ini = k; fin = k; }
+    }
+    ESP_LOGI(TAG, "eco: %.1f s, voz de %.1f a %.1f", total / 50.f, ini / 50.f, fin / 50.f);
+    if (ini < 0) { if (SIGUE) s_estado = VOZ_NADA; return; }
+    ini = ini > 4 ? ini - 4 : 0; fin = fin + 8 < total ? fin + 8 : total - 1;
+    d = (adpcm_t){ 0 };
+    float fase = 0; int16_t antes = 0;
+    for (int k = 0; k <= fin; k++) for (int i = 0; i < TRAMO; i++) {
+        uint8_t c = s_rec[k * b + i / 2];
+        int16_t v = adpcm_abre(&d, i & 1 ? c >> 4 : c & 15);
+        if (k >= ini) for (; fase < 1; fase += 1.38f) {
+            o[no++] = antes + (v - antes) * fase;
+            if (no == TRAMO) { no = 0; while (!xStreamBufferSend(s_sale, o, sizeof o, pdMS_TO_TICKS(100))) if (s_estado == VOZ_NADA || turno != s_turno) return; }
+        }
+        if (k >= ini) fase -= 1;
+        antes = v;
+        if (!i && (turno != s_turno || s_estado == VOZ_NADA)) return;
+    }
+    if (turno == s_turno) s_completa = true;
 }
 /* Manda lo grabado en trozos. Si la conexion cambia a mitad de turno, empieza de nuevo desde el principio. */
 static void cartero(void *a)
@@ -197,7 +238,11 @@ static void cartero(void *a)
     for (;;) {
         if (s_pedido[0] && s_hay_ws) { mandar(s_pedido); s_pedido[0] = 0; }
         if (s_pide_muestra) { s_pide_muestra = false; char j[48]; snprintf(j, sizeof j, "{\"t\":\"muestra\",\"f\":\"adpcm\",\"voz\":%d}", AJ.voz); if (!mandar(j)) fallar("Sin conexión"); }
-        bool activo = !s_muestra && (s_estado == VOZ_ESCUCHA || (s_estado == VOZ_PIENSA && !s_oyo));
+        if (s_local) {                       /* eco: nada de esto se envia */
+            if (s_soltado && s_estado == VOZ_PIENSA) { s_soltado = false; remedar(); }
+            vTaskDelay(pdMS_TO_TICKS(s_dormida ? 100 : 10)); continue;
+        }
+        bool activo = !s_muestra && (s_estado == VOZ_ESCUCHA || (s_estado == VOZ_PIENSA && !s_oyo)) && !s_local;      /* s_local al final: pudo empezar un eco */
         if (!activo) { vTaskDelay(pdMS_TO_TICKS(s_dormida ? 100 : 5)); continue; }
         if (turno != s_turno) { turno = s_turno; abierto = listo = false; pos = vueltas = 0; peor = 0; sin_red = 0; }
         if (!s_hay_ws) {
@@ -217,6 +262,7 @@ static void cartero(void *a)
         if (listo) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
         bool solto = s_soltado;              /* antes de leer s_rec_n: despues de soltar ya no crece */
         int hay = s_rec_n - pos;
+        if (s_local) continue;
         if (hay >= TROZO || (solto && hay > 0)) {
             int n = hay > TROZO * 4 ? TROZO * 4 : hay;
             uint32_t t = ahora();
@@ -268,11 +314,21 @@ static void boca(void *a)
             s_tono = false;
             if (!sonando && s_estado == VOZ_NADA) {
                 esp_codec_dev_set_out_mute(s_spk, false);
-                for (int k = 0; k < 6; k++) {
-                    for (int i = 0; i < TRAMO; i++) { int j = k * TRAMO + i; float env = j < 160 ? j / 160.f : expf(-(j - 160) / 420.f); m[i] = 9000 * env * sinf(j * 6.2832f * 880 / HZ); }
-                    nivelar_fijo(m, TRAMO);
-                    for (int i = 0; i < TRAMO; i++) e[2 * i] = e[2 * i + 1] = m[i];
-                    esp_codec_dev_write(s_spk, e, sizeof e);
+                const nota_t *nn = s_mel; int cuantas = s_mel_n;
+                for (int q = 0; q < cuantas && !s_tono && !s_dormida && s_estado == VOZ_NADA; q++) {
+                    int total = nn[q].ms * HZ / 1000, hz = nn[q].hz; float f = 0, r = 0;
+                    for (int j = 0; j < total && !s_tono && !s_dormida && s_estado == VOZ_NADA;) {
+                        for (int i = 0; i < TRAMO; i++, j++) {
+                            float env = j >= total ? 0 : j < 120 ? j / 120.f : expf(-(j - 120) / (total * .45f)), v = 0;
+                            if (total - j < 120 && j < total) env *= (total - j) / 120.f;
+                            if (hz > 0) { f += 6.2832f * hz / HZ; if (f > 6.2832f) f -= 6.2832f; v = .85f * sinf(f) + .15f * sinf(2 * f); }
+                            else if (hz < 0) { r += ((int)(esp_random() & 0xFFFF) / 32768.f - 1 - r) * (-hz / 8000.f); v = r * 1.3f; }
+                            m[i] = 9000 * env * v;
+                        }
+                        nivelar_fijo(m, TRAMO);
+                        for (int i = 0; i < TRAMO; i++) e[2 * i] = e[2 * i + 1] = m[i];
+                        esp_codec_dev_write(s_spk, e, sizeof e);
+                    }
                 }
                 memset(e, 0, sizeof e);
                 for (int k = 0; k < 4; k++) esp_codec_dev_write(s_spk, e, sizeof e);
@@ -317,7 +373,7 @@ static void llego_texto(const char *d, int n)
         /* Solo si no esta ocupada; si lo esta, no contesta y el servidor lo repite mas tarde. */
         if (s_estado == VOZ_NADA && s_spk && voz_pedir("{\"t\":\"recibido\"}")) {
             bool suena = !s_callada;         /* sin sonido, el audio que venga detras se descarta */
-            if (suena) { s_muestra = true; s_completa = false; s_dec = (adpcm_t){0}; s_desde = ahora(); s_oyo = true; }
+            if (suena) { s_muestra = true; s_local = false; s_completa = false; s_dec = (adpcm_t){0}; s_desde = ahora(); s_oyo = true; }
             xSemaphoreTake(s_llave, portMAX_DELAY); s_oido[0] = 0; strlcpy(s_aviso, x, sizeof s_aviso); xSemaphoreGive(s_llave);
             if (suena) s_estado = VOZ_PIENSA;
             ESP_LOGI(TAG, "aviso del servidor%s", suena ? "" : ", en silencio");
@@ -330,7 +386,7 @@ static void llego_texto(const char *d, int n)
         static const struct { const char *n; int a; } K[] = { { "volumen", AJ_VOLUMEN }, { "brillo", AJ_BRILLO }, { "respuestas", AJ_LARGO }, { "voz", AJ_VOZ } };
         for (int i = 0; i < 4; i++) if (cJSON_IsString(k) && cJSON_IsNumber(v) && !strcmp(k->valuestring, K[i].n)) { s_orden_v = v->valueint; s_orden = K[i].a; }
     }
-    else if (t && s_estado != VOZ_ESCUCHA) {
+    else if (t && s_estado != VOZ_ESCUCHA && !s_local) {
         if (!strcmp(t, "oido") && x) { s_dec = (adpcm_t){0}; s_oyo = true; ESP_LOGI(TAG, "entendido %lu ms tras soltar", (unsigned long)(ahora() - s_desde)); xSemaphoreTake(s_llave, portMAX_DELAY); strlcpy(s_oido, x, sizeof s_oido); xSemaphoreGive(s_llave); }
         else if (!strcmp(t, "fin")) s_completa = true;
         else if (!strcmp(t, "error") && s_estado != VOZ_NADA) { s_callar = true; fallar(x ? x : "Algo falló"); }
@@ -386,7 +442,6 @@ static void conectar(void *a)
     s_ws = esp_websocket_client_init(&c);
     esp_websocket_register_events(s_ws, WEBSOCKET_EVENT_ANY, evento, NULL);
     esp_websocket_client_start(s_ws);
-    xTaskCreatePinnedToCore(cartero, "cartero", 4096, NULL, 6, NULL, 0);
     vTaskDelete(NULL);
 }
 void voz_iniciar(void)
@@ -411,5 +466,6 @@ void voz_iniciar(void)
     esp_codec_dev_set_out_mute(s_spk, true);
     xTaskCreatePinnedToCore(oreja, "oreja", 4096, NULL, 8, &s_oreja, 0);
     xTaskCreatePinnedToCore(boca, "boca", 4096, NULL, 8, NULL, 0);
+    xTaskCreatePinnedToCore(cartero, "cartero", 4096, NULL, 6, NULL, 0);      /* tambien hace el eco, aun sin red */
     xTaskCreatePinnedToCore(conectar, "conectar", 4096, NULL, 4, NULL, 0);
 }

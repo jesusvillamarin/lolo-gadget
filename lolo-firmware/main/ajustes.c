@@ -13,14 +13,14 @@
 #include "red.h"
 #include "voz.h"
 
-#define VERSION "0.8"
+#define VERSION "0.9"
 #define ROSA 0xFF5F8F
 #define GRIS 0x9C92B0
 #define BOTON 0x2B2438
 #define CENTRO (LADO / 2)
 #define SALE_A_LOS 20000
 static const char *TAG = "ajustes";
-ajustes_t AJ = { .ver = 1, .vol = 85, .brillo = 80, .voz = 0, .largo = 0, .mic = 1, .dormir = 2, .boton = 0 };
+ajustes_t AJ = { .ver = 1, .vol = 85, .brillo = 80, .voz = 0, .largo = 0, .mic = 1, .dormir = 2, .boton = 0, .juguete = 0 };
 /* El orden de las voces es el mismo de VOCES en src/voz.ts del servidor. */
 static const char *VOCES[] = { "Sarah", "Laura", "Jessica", "Lily", "George", "Brian", "Daniel", "Eric" };
 static const char *LARGOS[] = { "Cortas", "Normales", "Detalladas" };
@@ -33,7 +33,7 @@ static const uint32_t DORMIR_MS[] = { 30000, 60000, 120000, 300000, 0 };
 static const struct { uint8_t *v; int min, max; } CAMPO[] = {
     [AJ_VOLUMEN] = { &AJ.vol, 0, 100 }, [AJ_BRILLO] = { &AJ.brillo, 5, 100 }, [AJ_VOZ] = { &AJ.voz, 0, N(VOCES) - 1 },
     [AJ_LARGO] = { &AJ.largo, 0, N(LARGOS) - 1 }, [AJ_MIC] = { &AJ.mic, 0, N(MICS) - 1 }, [AJ_DORMIR] = { &AJ.dormir, 0, N(DORMIR) - 1 },
-    [AJ_BOTON] = { &AJ.boton, 0, N(BOTONES) - 1 },
+    [AJ_BOTON] = { &AJ.boton, 0, N(BOTONES) - 1 }, [AJ_JUGUETE] = { &AJ.juguete, 0, 1 },
 };
 static uint32_t s_cambio;
 
@@ -68,12 +68,12 @@ void ajustes_rato(uint32_t t)
     esp_err_t e = nvs_set_blob(h, "v1", &AJ, sizeof AJ);
     if (e == ESP_OK) e = nvs_commit(h);
     nvs_close(h);
-    ESP_LOGI(TAG, "guardado: volumen %d, brillo %d, voz %d, largo %d, mic %d, dormir %d, boton %d (%s)", AJ.vol, AJ.brillo, AJ.voz, AJ.largo, AJ.mic, AJ.dormir, AJ.boton, esp_err_to_name(e));
+    ESP_LOGI(TAG, "guardado: volumen %d, brillo %d, voz %d, largo %d, mic %d, dormir %d, boton %d, mascota %d (%s)", AJ.vol, AJ.brillo, AJ.voz, AJ.largo, AJ.mic, AJ.dormir, AJ.boton, AJ.juguete, esp_err_to_name(e));
 }
 
 /* ---------------------------------------------------------------- panel */
 typedef enum { T_RANGO, T_OPCION, T_ACCION, T_ESTADO } tipo_t;
-typedef enum { AC_NADA, AC_MEMORIA, AC_WIFI, AC_APAGAR } accion_t;
+typedef enum { AC_NADA, AC_MEMORIA, AC_WIFI, AC_MASCOTA, AC_PIN, AC_APAGAR } accion_t;
 typedef struct { const char *titulo, *pie; tipo_t tipo; ajuste_t a; const char **op, **detalle; accion_t acc; } pagina_t;
 #define RANGO(t, x) { .titulo = t, .pie = "Toca o desliza arriba y abajo", .tipo = T_RANGO, .a = x }
 #define OPCION(t, p, x, o) { .titulo = t, .pie = p, .tipo = T_OPCION, .a = x, .op = o }
@@ -86,6 +86,8 @@ static const pagina_t PAG[] = {
     OPCION("Respuestas", "Toca para cambiar", AJ_LARGO, LARGOS),
     OPCION("Micrófono", "Sensibilidad · toca para cambiar", AJ_MIC, MICS),
     OPCION("Dormir después de", "Toca para cambiar", AJ_DORMIR, DORMIR),
+    ACCION("Modo mascota", "Un juguete, sin internet", AC_MASCOTA),
+    ACCION("PIN de papá", "Para salir del modo mascota", AC_PIN),
     ACCION("Memoria", "Olvidar lo que hablamos", AC_MEMORIA),
     ACCION("Wi-Fi", "Agregar mi celular u otra red", AC_WIFI),
     { .titulo = "Estado", .tipo = T_ESTADO },
@@ -162,18 +164,22 @@ static void cambiar(int d)
     }
     s_sucio = true;
 }
+static pide_t s_pide;
+pide_t panel_pide(void) { pide_t p = s_pide; s_pide = PIDE_NADA; return p; }
 static void ejecutar(accion_t a, uint32_t t)
 {
     if (a == AC_MEMORIA) { s_hecho = voz_pedir("{\"t\":\"olvidar\"}") ? 1 : 3; s_pidio = t; }
     else if (a == AC_WIFI && red_pagina_abrir()) return;      /* main.c muestra el codigo */
     else if (a == AC_WIFI) { pantalla_limpiar(); pantalla_texto(CENTRO, "Abriendo Wi-Fi", fuente_texto(), 0xFFFFFF); vTaskDelay(pdMS_TO_TICKS(600)); red_agregar(); }
+    else if (a == AC_MASCOTA) s_pide = PIDE_MASCOTA;
+    else if (a == AC_PIN) s_pide = PIDE_PIN;
     else if (a == AC_APAGAR) lolo_apagar();
     s_sucio = true;
 }
 void panel_abrir(uint32_t t)
 {
     ESP_LOGI(TAG, "panel abierto");
-    s_pag = 0; s_off = 0; s_carga = 0; s_hecho = 0; s_muestra = 0; s_toque = t; s_tocaba = false; s_sucio = true;
+    s_pide = PIDE_NADA; s_pag = 0; s_off = 0; s_carga = 0; s_hecho = 0; s_muestra = 0; s_toque = t; s_tocaba = false; s_sucio = true;
 }
 bool panel_rato(uint32_t t, bool toca, int x, int y)
 {

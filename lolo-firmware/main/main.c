@@ -16,8 +16,11 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "ajustes.h"
+#include "candado.h"
+#include "mascota.h"
 #include "movimiento.h"
 #include "pantalla.h"
 #include "red.h"
@@ -37,7 +40,7 @@ static const char *TAG = "lolo";
 #define CALLADA_ENVIA 5000              /* boton de un toque: si hablo y se callo, se envia sola */
 #define CALLADA_CIERRA 8000             /* y si nadie hablo (se presiono sin querer), deja de escuchar */
 #define QUIETA_A_LOS (15 * 1000)        /* con bateria, baja el brillo y el ritmo */
-typedef enum { M_REPOSO, M_ESCUCHA, M_PIENSA, M_HABLA, M_FELIZ, M_DUERME, M_RED, M_AJUSTES, M_ENLACE, M_MAREO, M_NOTA } modo_t;
+typedef enum { M_REPOSO, M_ESCUCHA, M_PIENSA, M_HABLA, M_FELIZ, M_DUERME, M_RED, M_AJUSTES, M_ENLACE, M_MAREO, M_NOTA, M_MASCOTA, M_CLAVE } modo_t;
 
 static modo_t s_modo;
 static uint32_t s_desde, s_uso, s_aviso_hasta, s_vol_hasta;
@@ -45,6 +48,7 @@ static bool s_apagada, s_usb = true;
 static bool s_por_mover, s_abajo, s_mirando;        /* la desperto un movimiento, esta boca abajo, sigue una inclinacion */
 static char s_notas[4][160];            /* avisos que llegaron boca abajo, para mostrarlos al voltearla */
 static int s_nnotas, s_nota;
+static pide_t s_clave;                  /* para que se pide el PIN; PIDE_NADA = para salir del modo mascota */
 static int s_ahorro;                    /* 0 despierta, 1 quieta, 2 pantalla apagada */
 static uint32_t s_prende;               /* cuando mostrar la pantalla que despierta */
 static char s_aviso[48], s_txt[2][64], s_noticia[160];
@@ -118,7 +122,7 @@ static void ahorrar(bool ya)
 #ifdef PRUEBA_AHORRO
     s_usb = t > 95000;
 #endif
-    s_ahorro = s_apagada ? 2 : s_modo == M_DUERME || (!s_usb && s_modo == M_REPOSO && t - s_uso > QUIETA_A_LOS && t >= s_aviso_hasta) ? 1 : 0;
+    s_ahorro = s_apagada ? 2 : s_modo == M_DUERME || (!s_usb && (s_modo == M_REPOSO || (s_modo == M_MASCOTA && !mascota_ocupada())) && t - s_uso > QUIETA_A_LOS && t >= s_aviso_hasta) ? 1 : 0;
     if (s_ahorro == antes && s_usb == usb0 && !ya) return;
     int b = s_ahorro == 2 ? 0 : s_ahorro == 0 ? AJ.brillo : s_modo == M_DUERME ? 30 : 40;
     pantalla_brillo(b > AJ.brillo ? AJ.brillo : b);
@@ -135,14 +139,29 @@ static void ahorrar(bool ya)
 }
 static void poner(modo_t m)
 {
-    if ((s_modo == M_RED) != (m == M_RED) || (s_modo == M_AJUSTES) != (m == M_AJUSTES) || (s_modo == M_ENLACE) != (m == M_ENLACE)) { pantalla_limpiar(); s_txt[0][0] = s_txt[1][0] = 0; s_arco_ancho = 0; }
+    modo_t era = s_modo;
+    if (AJ.juguete && (m == M_REPOSO || m == M_FELIZ || m == M_RED || m == M_MAREO || m == M_NOTA)) m = M_MASCOTA;      /* ahi no hay nada mas */
+    if (era == M_MASCOTA && m != era) mascota_callar();
+    if ((era == M_MASCOTA) != (m == M_MASCOTA) || (era == M_CLAVE) != (m == M_CLAVE) || (s_modo == M_RED) != (m == M_RED) || (s_modo == M_AJUSTES) != (m == M_AJUSTES) || (s_modo == M_ENLACE) != (m == M_ENLACE)) { pantalla_limpiar(); s_txt[0][0] = s_txt[1][0] = 0; s_arco_ancho = 0; }
     if (m != s_modo) ESP_LOGI(TAG, "modo %d -> %d", s_modo, m);
     if (s_modo == M_ENLACE && m != M_ENLACE) red_pagina_cerrar();
     s_modo = m; s_desde = ahora(); s_mareo = 0;
+    if (m == M_MASCOTA && era != m) { pantalla_adornos(NULL, 0); mascota_abrir(s_desde); }
+    else if (era == M_MASCOTA && m != era) pantalla_adornos(NULL, 0);
     ahorrar(true);
 }
 static void avisar(const char *s) { strlcpy(s_aviso, s, sizeof s_aviso); s_aviso_hasta = ahora() + 2500; }
 static void fin_voz(void) { char e[48]; if (voz_error(e, sizeof e)) avisar(e); poner(M_REPOSO); }
+/* Como juguete no suena tan fuerte, y los avisos llegan callados y esperan a que salga. */
+static void sonido(void) { voz_callada(s_abajo || AJ.juguete); voz_volumen(AJ.vol); }
+static void ser_mascota(bool si)
+{
+    voz_cancelar();
+    ajustes_poner(AJ_JUGUETE, si); sonido();
+    if (!si) mascota_guardar();
+    poner(M_REPOSO);
+}
+static void pedir_pin(pide_t para) { s_clave = para; candado_abrir(ahora(), para != PIDE_NADA); poner(M_CLAVE); }
 static bool despertar(void)
 {
     bool dormia = s_modo == M_DUERME;
@@ -155,25 +174,43 @@ static bool despertar(void)
     if (dormia) poner(M_REPOSO);
     return dormia;
 }
+/* El servidor borra un aviso cuando la placa lo recibe: los que nadie ha visto se conservan aunque se apague. */
+static void notas_guardar(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("notas", NVS_READWRITE, &h) != ESP_OK) return;
+    esp_err_t e = s_nnotas ? nvs_set_blob(h, "v1", s_notas, s_nnotas * sizeof s_notas[0]) : nvs_erase_key(h, "v1");
+    if (e == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+static void notas_cargar(void)
+{
+    nvs_handle_t h; size_t n = sizeof s_notas;
+    if (nvs_open("notas", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_blob(h, "v1", s_notas, &n) == ESP_OK) s_nnotas = n / sizeof s_notas[0];
+    nvs_close(h);
+    for (int i = 0; i < 4; i++) s_notas[i][sizeof s_notas[0] - 1] = 0;
+}
 static void guardar_nota(const char *s)
 {
     if (s_nnotas == 4) { memmove(s_notas[0], s_notas[1], sizeof s_notas[0] * 3); s_nnotas = 3; }      /* se pierde la mas vieja */
     strlcpy(s_notas[s_nnotas++], s, sizeof s_notas[0]);
+    notas_guardar();
 }
 static void siguiente_nota(void)
 {
     if (++s_nota < s_nnotas) poner(M_NOTA);
-    else { s_nnotas = s_nota = 0; poner(M_REPOSO); }
+    else { s_nnotas = s_nota = 0; notas_guardar(); poner(M_REPOSO); }
 }
 /* Levantarla o agitarla la despierta; agitarla la marea; boca abajo se calla y se apaga. */
 static void moverse(uint32_t t)
 {
     mov_rato(t);
     bool lev = mov_levantada(), agi = mov_agitada(), abajo = mov_boca_abajo();
-    bool libre = s_modo == M_REPOSO || s_modo == M_FELIZ || s_modo == M_DUERME || s_modo == M_MAREO || s_modo == M_NOTA;
+    bool libre = s_modo == M_REPOSO || s_modo == M_FELIZ || s_modo == M_DUERME || s_modo == M_MAREO || s_modo == M_NOTA || s_modo == M_MASCOTA;
     if (lev || agi || abajo != s_abajo) ESP_LOGI(TAG, "movimiento:%s%s%s", lev ? " levantada" : "", agi ? " agitada" : "", abajo != s_abajo ? abajo ? " boca abajo" : " boca arriba" : "");
     if (abajo != s_abajo) {
-        s_abajo = abajo; voz_callada(abajo);
+        s_abajo = abajo; sonido();
         if (abajo && (s_modo == M_HABLA || s_modo == M_PIENSA || (s_modo == M_ESCUCHA && AJ.boton))) {
             if (s_noticia[0]) guardar_nota(s_noticia);
             s_noticia[0] = 0; voz_cancelar(); poner(M_DUERME);
@@ -186,15 +223,17 @@ static void moverse(uint32_t t)
     }
     if (s_modo == M_DUERME && (lev || agi)) {
         despertar(); mov_centrar(); s_por_mover = true;
-        if (agi) poner(M_MAREO);
+        if (agi && AJ.juguete) mascota_agitada();
+        else if (agi) poner(M_MAREO);
         else if (s_avisa_sonido && !s_nnotas && t - s_avisa_sonido < 5000) avisar("Sonido activado");
         s_avisa_sonido = 0;
     } else if (agi && (s_modo == M_REPOSO || s_modo == M_FELIZ)) { s_uso = t; poner(M_MAREO); }
+    else if (agi && s_modo == M_MASCOTA) { s_uso = t; mascota_agitada(); }
     if (s_modo == M_REPOSO && s_nnotas) { s_nota = 0; poner(M_NOTA); }      /* lo que llego mientras estaba boca abajo */
 }
 static void botones(uint32_t t)
 {
-    static uint32_t h0, d0; static bool h, d;
+    static uint32_t h0, d0; static bool h, d, doble;
     bool nh = gpio_get_level(B_HABLAR), nd = !gpio_get_level(B_DORMIR);
 #ifdef PRUEBA_FRASE
     nh = t % 24000 > 14000 && t % 24000 < 17200;      /* simula el boton */
@@ -208,18 +247,27 @@ static void botones(uint32_t t)
         uint32_t duro = t - h0; h = nh; h0 = t;
         boton_apaga(!h);
         /* AJ.boton 0: se mantiene y al soltar envia. 1: un toque empieza y otro envia; soltar no hace nada. */
-        if (h && AJ.boton && s_modo == M_ESCUCHA) { if (t - s_desde > 300) { voz_soltar(); poner(M_PIENSA); } }
+        if (AJ.juguete) { if (!h) mascota_hablar(false); else if (!despertar() && s_modo == M_MASCOTA) mascota_hablar(true); }      /* nunca llega a voz_escuchar() */
+        else if (h && s_modo == M_CLAVE) {}
+        else if (h && AJ.boton && s_modo == M_ESCUCHA) { if (t - s_desde > 300) { voz_soltar(); poner(M_PIENSA); } }
         else if (h) { despertar(); if (s_modo != M_RED) { if (voz_escuchar()) poner(M_ESCUCHA); else { avisar(red_estado() == RED_LISTA ? "Conectando" : "Sin Wi-Fi"); poner(M_REPOSO); } } }
         else if (s_modo == M_ESCUCHA && !AJ.boton) { if (duro < 300) { voz_cancelar(); avisar("Mantén presionado"); poner(M_REPOSO); } else { voz_soltar(); poner(M_PIENSA); } }
     }
     if (nd != d && t - d0 > 30) {
         uint32_t duro = t - d0; d = nd; d0 = t;
-        if (!d && duro < 1500 && s_modo == M_AJUSTES) poner(M_REPOSO);
+        if (!d && doble) {}
+        else if (!d && duro < 1500 && s_modo == M_CLAVE) poner(M_REPOSO);
+        else if (!d && duro < 1500 && AJ.juguete) { if (!despertar() && !mascota_atras()) poner(M_DUERME); }
+        else if (!d && duro < 1500 && s_modo == M_AJUSTES) poner(M_REPOSO);
         else if (!d && duro < 1500 && s_modo == M_RED) red_salir();
         else if (!d && duro < 1500 && s_modo == M_ENLACE) poner(M_REPOSO);
         else if (!d && duro < 1500 && !despertar() && s_modo != M_RED) { bool hablaba = s_modo == M_HABLA || s_modo == M_PIENSA || s_modo == M_ESCUCHA; voz_cancelar(); poner(hablaba ? M_REPOSO : M_DUERME); }
     }
-    if (d && t - d0 > 2000) lolo_apagar();
+    if (h && d && AJ.juguete) {                            /* los dos a la vez: salida del modo mascota */
+        doble = true;
+        if (s_modo != M_CLAVE && t - h0 > 1500 && t - d0 > 1500) { despertar(); if (candado_hay()) pedir_pin(PIDE_NADA); else ser_mascota(false); }
+    } else if (!d) doble = false;
+    if (d && !doble && t - d0 > 2000) { mascota_guardar(); lolo_apagar(); }
     if (h || d) { s_uso = t; s_por_mover = false; }
 }
 /* Lee el dedo. El controlador responde "invalido" cuando nadie toca; se espera a la segunda vez para darlo por suelto. */
@@ -242,13 +290,31 @@ static void tacto(uint32_t t)
 {
     static bool toca, comido; static int x0, y0, v0, eje; static uint32_t t0;
     int x, y; bool n = dedo(t, &x, &y);
-    if (s_modo == M_AJUSTES) {
+    if (s_modo == M_AJUSTES || s_modo == M_MASCOTA || s_modo == M_CLAVE) {
         static bool suelta;                  /* el gesto que abrio el panel no cuenta dentro de el */
         if (toca) suelta = true;
         toca = false;
         if (suelta && n) n = false; else suelta = false;
+        if (s_modo == M_MASCOTA) {
+            if (n || mascota_ocupada()) s_uso = t;
+            if (n) s_por_mover = false;
+            uint32_t limite = s_por_mover ? MIRON_DUERME : ajustes_dormir_ms();
+            if (mascota_rato(t, n, x, y) || (limite && (int32_t)(t - s_uso) > (int32_t)limite)) poner(M_DUERME);
+            return;
+        }
         s_uso = t;
+        if (s_modo == M_CLAVE) {
+            int r = candado_rato(t, n, x, y);
+            if (r) suelta = n;
+            if (r > 0 && s_clave == PIDE_PIN) { poner(M_REPOSO); avisar("PIN guardado"); }
+            else if (r > 0) ser_mascota(s_clave == PIDE_MASCOTA);
+            else if (r < 0) poner(M_REPOSO);
+            return;
+        }
         if (!panel_rato(t, n, x, y)) poner(M_REPOSO);
+        pide_t q = s_modo == M_AJUSTES ? panel_pide() : PIDE_NADA;
+        if (q == PIDE_MASCOTA && candado_hay()) { suelta = true; ser_mascota(true); }
+        else if (q != PIDE_NADA) pedir_pin(q);
         if (s_modo == M_AJUSTES && red_pagina()) { poner(M_ENLACE); toca = true; eje = 1; comido = true; }      /* el dedo sigue puesto */
         return;
     }
@@ -397,8 +463,9 @@ static void vida(void *a)
 #ifdef PRUEBA_AHORRO                         /* nadie la interrumpe hasta que termine */
         if (t > 112000)
 #endif
-        { botones(t); tacto(t); }
+        { botones(t); tacto(ahora()); }        /* botones() puede demorar: la hora se lee de nuevo */
         moverse(ahora());
+        mascota_tiempo(ahora(), s_modo == M_DUERME || !AJ.juguete);
 #ifdef PRUEBA_PAGINA
         { static bool ya; if (!ya && t > 12000 && voz_conectada()) { ya = true; red_pagina_abrir(); poner(M_ENLACE); } }
 #endif
@@ -409,14 +476,14 @@ static void vida(void *a)
 #endif
         t = ahora();                         /* los botones pueden cambiar s_desde: nunca restar una hora anterior */
         if (s_modo != M_RED && voz_aviso(s_noticia, sizeof s_noticia)) {
-            if (s_abajo) { guardar_nota(s_noticia); s_noticia[0] = 0; } else {
+            if (s_abajo || AJ.juguete) { guardar_nota(s_noticia); s_noticia[0] = 0; } else {
             despertar(); s_uso = t; poner(M_HABLA); s_oido_t = t; } }
         int oa, ov;
         if (voz_orden(&oa, &ov)) ajustes_poner(oa, ov);
         ajustes_rato(t);
         if (s_prende && t >= s_prende) { s_prende = 0; pantalla_mostrar(); ahorrar(true); }
         ahorrar(false);
-        if (s_modo == M_AJUSTES) {}           /* el panel se dibuja solo, en tacto() */
+        if (s_modo == M_AJUSTES || s_modo == M_MASCOTA || s_modo == M_CLAVE) {}           /* el panel se dibuja solo, en tacto() */
         else if (s_modo == M_RED) pintar_red(t);
         else if (s_modo == M_ENLACE) pintar_enlace(t);
         else if (s_modo == M_DUERME && (s_apagada || s_abajo || (s_por_mover && t - s_desde > 2000) || (s_usb ? t - s_uso > APAGA_A_LOS : t - s_desde > APAGA_BATERIA))) {
@@ -438,6 +505,8 @@ void app_main(void)
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { ESP_ERROR_CHECK(nvs_flash_erase()); e = nvs_flash_init(); }
     ESP_ERROR_CHECK(e);
     ajustes_cargar();
+    mascota_cargar();
+    notas_cargar();
     ESP_ERROR_CHECK(bsp_i2c_init());
     const i2c_device_config_t pmu = { .device_address = 0x34, .scl_speed_hz = 400000 };
     if (i2c_master_bus_add_device(bsp_i2c_get_handle(), &pmu, &s_pmu) != ESP_OK) s_pmu = NULL;
@@ -451,6 +520,7 @@ void app_main(void)
     const bsp_display_cfg_t tc = { .touch_flags = { .mirror_x = 1, .mirror_y = 1 } };
     if (bsp_touch_new(&tc, &s_tactil) != ESP_OK) { ESP_LOGE(TAG, "sin tactil"); s_tactil = NULL; }
     voz_iniciar();
+    sonido();
     for (int i = 0; i < sizeof P; i++) gpio_sleep_sel_dis(P[i]);
     red_iniciar();
     xTaskCreatePinnedToCore(vida, "vida", 8192, NULL, 5, NULL, 1);

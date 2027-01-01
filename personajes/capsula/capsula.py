@@ -62,16 +62,16 @@ rl=light('contraL',(-4,4,1),2,5,500); rr=light('contraR',(4,4,1),2,5,500)
 W=bpy.data.worlds.new('w'); S.world=W; W.use_nodes=True
 for n in W.node_tree.nodes:
     if n.type=='BACKGROUND': n.inputs[0].default_value=(0,0,0,1)
-RIM=dict(idle=('#ff4f8b','#5b8cff'),listen=('#35b8ff','#35f0ff'),think=('#ffd23a','#b06bff'),speak=('#ff3d6e','#ff8a5c'),happy=('#ffe05c','#ff6bb5'),sleep=('#3a45c8','#5a6cff'),look=('#ff4f8b','#5b8cff'),dizzy=('#ffd23a','#5bffb0'))
+RIM=dict(idle=('#ff4f8b','#5b8cff'),listen=('#35b8ff','#35f0ff'),think=('#ffd23a','#b06bff'),speak=('#ff3d6e','#ff8a5c'),happy=('#ffe05c','#ff6bb5'),sleep=('#3a45c8','#5a6cff'),look=('#ff4f8b','#5b8cff'),dizzy=('#ffd23a','#5bffb0'),eat=('#ff8a5c','#ffd23a'),sad=('#3a5bd8','#6b7cff'),love=('#ff4f8b','#ff9ad0'))
 MC,MF=13,9   # 'look' no es un movimiento: es una rejilla de miradas, de izquierda a derecha y de arriba a abajo
-LEN=dict(idle=75,listen=30,think=45,speak=30,happy=30,sleep=75,look=MC*MF,dizzy=50); TAU=2*math.pi
+LEN=dict(idle=75,listen=30,think=45,speak=30,happy=30,sleep=75,look=MC*MF,dizzy=50,eat=32,sad=60,love=30); TAU=2*math.pi
 def show(o,v): o.hide_render=not v; o.hide_viewport=not v
 def paint(st,T,lv):
-    u=CV[:,0]/.9; z=CV[:,2]; v=z/1.6; amp={'think':.30,'dizzy':.34,'listen':.14+.2*lv,'speak':.12+.24*lv,'happy':.2,'sleep':.08}.get(st,.13); k=2 if st in('think','dizzy') else 1
+    u=CV[:,0]/.9; z=CV[:,2]; v=z/1.6; amp={'think':.30,'dizzy':.34,'listen':.14+.2*lv,'speak':.12+.24*lv,'happy':.2,'sleep':.08,'sad':.07,'love':.2}.get(st,.13); k=2 if st in('think','dizzy') else 1
     x=u+amp*np.sin(2.6*z+T*k)+amp*.55*np.sin(4.3*z-T*k+1.3*u)+.05
     c=ramp(x,[(-1.05,'#6a2be0'),(-.80,'#ff2f6e'),(-.42,'#f5003c'),(-.14,'#6d0538'),(.10,'#160a52'),(.38,'#123a9e'),(.70,'#3f8bea'),(1.0,'#b8f2ff')])
     top=ramp(x,[(-1,'#2a45f0'),(-.4,'#2f55e8'),(0,'#8fa6ff'),(.5,'#4fb0f5'),(1,'#ff5d9a')]); c=mix(c,top,smooth(.75,1.45,z+.12*np.sin(3*u+T))*.85)
-    tint=dict(listen=('#1f9dff',.28+.25*lv),think=('#a24bff',.22),speak=('#ff2a5f',.12+.28*lv),happy=('#ff4fa0',.22),sleep=('#101a5c',.55)).get(st)
+    tint=dict(listen=('#1f9dff',.28+.25*lv),think=('#a24bff',.22),speak=('#ff2a5f',.12+.28*lv),happy=('#ff4fa0',.22),sleep=('#101a5c',.55),eat=('#ff8a3c',.10),sad=('#1b3a94',.42),love=('#ff4fa0',.30)).get(st)
     if tint: c=c*(1-tint[1])+lin(tint[0])*tint[1]
     milk=ramp(u,[(-1,'#f2a5c4'),(-.3,'#ffc9d6'),(.4,'#f6c4d8'),(1,'#dfe4ff')]); milk=mix(milk,np.tile(lin('#ff3f86'),(len(z),1)),smooth(-1.25,-1.62,z)*.9)
     if st=='sleep': milk=milk*.55
@@ -83,24 +83,25 @@ def pose(st,p):
     if st=='look': p=0
     T=TAU*p; sn=math.sin
     lv={'listen':.55+.28*sn(T*3)+.17*sn(T*5+1),'speak':max(0,.5+.35*sn(T*4)+.25*sn(T*7+.6))}.get(st,0)
-    hop=abs(sn(T)) if st=='happy' else 0; br=sn(T*(2 if st=='idle' else 1)); sq=1+.012*br+.03*lv*(st=='speak')+(.07*(hop-.45) if st=='happy' else 0)
+    hop=abs(sn(T)) if st=='happy' else 0; br=sn(T*(2 if st=='idle' else 1)); sq=1+.012*br+.03*lv*(st=='speak')+(.07*(hop-.45) if st=='happy' else .045*sn(T*4) if st=='eat' else 0)
     k=1.18; root.scale=(k/sq**.5,k/sq**.5,k*sq); root.location=(0,0,-.05+.035*br*(st!='happy')+hop*.2)
-    root.rotation_euler=(.04+.02*br,{'think':.13+.04*sn(T),'happy':.11*sn(T),'sleep':.30,'listen':-.07}.get(st,.03*sn(T)+.05*mx),{'think':.22+.08*sn(T),'idle':.16*sn(T),'speak':.07*sn(T*2),'happy':.12*sn(T)}.get(st,.52*mx))
+    root.rotation_euler=(.04+.02*br,{'think':.13+.04*sn(T),'happy':.11*sn(T),'sleep':.30,'listen':-.07,'sad':.10+.03*sn(T),'love':.16*sn(T)}.get(st,.03*sn(T)+.05*mx),{'think':.22+.08*sn(T),'idle':.16*sn(T),'speak':.07*sn(T*2),'happy':.12*sn(T)}.get(st,.52*mx))
     if st=='look': root.rotation_euler.x+=.27*my; root.location.x=.07*mx
+    if st=='sad': root.rotation_euler.x+=.13; root.location.z-=.07
     if st=='dizzy': root.rotation_euler=(.04+.13*math.cos(T),.17*sn(T),.16*sn(T)); root.location.x=.06*sn(T)
     setcol(core,paint(st,T,lv)); EM.default_value={'sleep':.22,'listen':.62+.25*lv,'speak':.6+.3*lv}.get(st,.62); RIMEM.default_value=.55 if st=='sleep' else 1.15
     bl=st in('idle','listen','think','speak') and .60<p<.60+3.2/LEN[st]; e={'listen':.185+.02*lv,'speak':.165}.get(st,.165)
     for s,o in zip((-1,1),eyes):
-        show(o,st not in('happy','sleep','dizzy')); dx=.035 if st=='think' else .04*mx; dz=.05 if st=='think' else -.045*my; x=s*EX+dx; z=FZ+dz
+        show(o,st not in('happy','sleep','dizzy','eat','love')); dx=.035 if st=='think' else .04*mx; dz=.05 if st=='think' else -.04 if st=='sad' else -.045*my; x=s*EX+dx; z=FZ+dz
         o.location=(x,surf(x,z,-.01),z); o.scale=(e*(1.08 if bl or st=='sleep' else 1),.05,e*(.16 if bl or st=='sleep' else 1))
     for s,o in zip((-1,1),arcs):
-        show(o,st in('happy','sleep')); a,z0=(.17,FZ+.01) if st=='happy' else (-.075,FZ+.05); setpts(o,[(s*EX+u*.165,z0+a*(1-u*u)) for u in np.linspace(-1,1,17)])
+        show(o,st in('happy','sleep','eat','love')); a,z0=(.17,FZ+.01) if st in('happy','eat','love') else (-.075,FZ+.05); setpts(o,[(s*EX+u*.165,z0+a*(1-u*u)) for u in np.linspace(-1,1,17)])
     for s,o in zip((-1,1),giros):
         show(o,st=='dizzy'); setpts(o,[(s*EX+.175*u*math.cos(s*(u*2.4*TAU)-2*T),FZ+.02+.175*u*math.sin(s*(u*2.4*TAU)-2*T)) for u in np.linspace(.04,1,70)])
     X=np.linspace(-EX,EX,61); w=(1-(X/EX)**2)
-    Z={'idle':-.012*w*(1+br),'listen':.055*lv*w*np.sin(26*X-T*3),'speak':(.03+.15*lv)*w*np.sin(17*X+T*4),'happy':-.05-.15*w,'sleep':-.03-.03*w,'think':0*w,'look':-.012*w,'dizzy':-.03*w+.045*w*np.sin(19*X+2*T)}[st]
+    Z={'idle':-.012*w*(1+br),'listen':.055*lv*w*np.sin(26*X-T*3),'speak':(.03+.15*lv)*w*np.sin(17*X+T*4),'happy':-.05-.15*w,'sleep':-.03-.03*w,'think':0*w,'look':-.012*w,'dizzy':-.03*w+.045*w*np.sin(19*X+2*T),'eat':-.05-(.06+.07*sn(T*4))*w,'sad':-.13+(.11+.01*br)*w,'love':-.05-.15*w}[st]
     if st=='think': c=-EX*1.25+2.5*EX*((2*p)%1); Z=.10*np.exp(-((X-c)/.075)**2)*w+.0
-    if st in('happy','sleep','dizzy'): X=X*(.34 if st=='sleep' else .62 if st=='happy' else .55)
+    if st in('happy','sleep','dizzy','eat','sad','love'): X=X*{'sleep':.34,'happy':.62,'love':.62,'eat':.42,'sad':.46}.get(st,.55)
     off=(.035,.05) if st=='think' else (.04*mx,-.045*my); setpts(line,[(x+off[0],FZ+off[1]+z) for x,z in zip(X,Z)])
     for l,h in zip((rl,rr),RIM[st]): l.color=lin(h); l.energy=250 if st=='sleep' else 650
 S.render.engine='CYCLES'; S.cycles.samples=72; S.cycles.use_denoising=True; S.cycles.max_bounces=6; S.cycles.transparent_max_bounces=8

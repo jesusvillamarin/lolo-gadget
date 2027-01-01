@@ -24,6 +24,19 @@ Para actualizar sin perder el Wi-Fi ni los ajustes:
 cd build && python -m esptool --chip esp32s3 -p PUERTO -b 921600 write-flash 0x20000 lolo.bin 0x820000 ../assets/anim.bin
 ```
 
+## Modo mascota
+En Ajustes > Modo mascota. La primera vez se crea un PIN de 4 números.
+
+| Gesto | Qué hace |
+|---|---|
+| Tocar la manzana, la pelota o la luna | Come, juega a las burbujas o duerme |
+| Acariciarlo o tocarlo | Mimos y risas |
+| Mantener el botón de arriba y hablar | Repite lo que oye, sin enviarlo a ninguna parte |
+| Agitarlo | Se marea |
+| Mantener los dos botones 2 segundos | Pide el PIN para salir |
+
+Si se olvida el PIN, `idf.py erase-flash` lo borra junto con el Wi-Fi y los ajustes.
+
 ## Animaciones
 ```sh
 blender -b -P personajes/capsula/capsula.py -- anim personajes/capsula/frames

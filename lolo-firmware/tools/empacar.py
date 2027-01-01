@@ -7,7 +7,7 @@ src=sys.argv[1]; root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 ESCALA=0.9; SUBE=6     # deja sitio a los dos renglones de texto dentro del circulo
 def abre(f):
     n=round(466*ESCALA); c=Image.new('RGB',(466,466)); c.paste(Image.open(f).convert('RGB').resize((n,n),Image.LANCZOS),((466-n)//2,(466-n)//2-SUBE)); return c
-ST=['idle','listen','think','speak','happy','sleep','look','dizzy']; fr={s:sorted(glob.glob(f'{src}/{s}_[0-9][0-9][0-9].png')) for s in ST}
+ST=['idle','listen','think','speak','happy','sleep','look','dizzy','eat','sad','love']; fr={s:sorted(glob.glob(f'{src}/{s}_[0-9][0-9][0-9].png')) for s in ST}
 u=np.zeros((466,466),np.uint8)
 for s in ST:
     for f in fr[s]: u=np.maximum(u,np.asarray(abre(f)).max(2))
