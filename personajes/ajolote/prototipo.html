@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lolo, prototipo de agente de bolsillo</title>
+<meta name="claude:search" content="Interactive prototype of a pocket voice agent on a round 466 by 466 AMOLED screen. An axolotl called Lolo, shown in rendered 3D or in pixel art, listens, thinks, speaks, sleeps and reacts to touch. The visitor holds the side button, picks a sample question, changes the character's colour and drags for volume. Coral page with an aluminium device, similar to a virtual pet or smart badge mock-up.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Pixelify+Sans:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light;--bg:#ff9187;--ink:#2b0e1f;--deep:#2b0e1f;--sun:#ffe05c}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:17px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.in{max-width:1160px;margin:auto}
+.top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(24px,5vw,72px);align-items:center}
+h1,h2,h3{font-family:"Pixelify Sans",Figtree,sans-serif;font-weight:600;line-height:1.05;margin:0}
+h1{font-size:clamp(36px,5vw,52px)}h2{font-size:32px}h3{font-size:22px}
+p{margin:10px 0 0;max-width:60ch}
+.lab{margin:22px 0 8px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+button{font:600 16px Figtree,system-ui,sans-serif;color:inherit;cursor:pointer;touch-action:manipulation}
+.row button{min-height:44px;padding:8px 16px;border:2px solid var(--ink);border-radius:12px;background:transparent}
+.row button:hover{background:#ffb3aa}
+.row button[aria-pressed=true]{background:var(--ink);color:#fff}
+.ask button{background:var(--sun);text-align:left}.ask button:hover{background:#fff0a3}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.dev{position:relative;width:min(100%,520px);aspect-ratio:1;margin:auto;padding-right:0}
+.case{position:absolute;inset:3%;border-radius:50%;background:conic-gradient(from 215deg,#8d9196,#f5f6f7 14%,#b9bdc2 27%,#fff 40%,#9a9ea4 55%,#dfe2e5 70%,#7f8389 84%,#8d9196)}
+.dev::before{content:"";position:absolute;z-index:-2;inset:3%;border-radius:50%;background:#d9665f;transform:translate(14px,20px)}
+.glass{position:absolute;inset:7.2%;border-radius:50%;background:#000;border:2px solid #55595f}
+canvas{position:absolute;inset:9%;width:82%;height:82%;border-radius:50%;touch-action:none;cursor:pointer}
+.key{position:absolute;z-index:-1;width:11%;height:17%;border:0;border-radius:10px;background:linear-gradient(90deg,#8d9196,#e9ebed 70%,#a4a8ad);right:3.5%}
+.dev{isolation:isolate}
+.k1{top:21%;transform:rotate(-27deg)}.k2{bottom:21%;transform:rotate(27deg)}
+.key:active,.key.on{right:5%;background:var(--sun)}
+.note{font-size:15px}[hidden]{display:none}
+.dark{background:var(--deep);color:#ffe9e4}
+.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;margin-top:24px}
+.four h3{color:var(--sun)}.four p{font-size:16px}
+@media(max-width:900px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.top{grid-template-columns:minmax(0,1fr)}.dev{width:min(100%,400px)}}
+@media(max-width:460px){.four{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<main>
+<section class="band"><div class="in top">
+ <div class="dev">
+  <button class="key k1" id="talk" aria-label="Botón superior: mantén presionado para hablar"></button>
+  <button class="key k2" id="power" aria-label="Botón inferior: dormir o despertar"></button>
+  <div class="case"></div><div class="glass"></div>
+  <canvas id="scr" width="466" height="466" role="img" aria-label="Pantalla redonda con Lolo, un ajolote animado"></canvas>
+ </div>
+ <div>
+  <h1>Lolo, tu agente de bolsillo</h1>
+  <p>Mantén presionado el botón superior y suéltalo. Toca a Lolo para saludarlo, o arrastra arriba y abajo para el volumen.</p>
+  <div class="lab">Pregúntale algo</div><div class="row ask" id="ask"></div>
+  <div class="lab">Ver un estado</div><div class="row" id="states"></div>
+  <div class="lab">Estilo</div><div class="row" id="looks"></div>
+  <div id="colors" hidden><div class="lab">Color</div><div class="row" id="skins"></div></div>
+  <p class="note">Simulación: no usa tu micrófono y las respuestas son ejemplos.</p>
+ </div>
+</div></section>
+<section class="band dark"><div class="in"><h2>Lo que hace distinto a Lolo</h2><div class="four">
+ <div><h3>Branquias que escuchan</h3><p>Se abren según lo fuerte que hablas. Así sabes que te oye.</p></div>
+ <div><h3>Te muestra qué entendió</h3><p>Tu frase aparece en pantalla antes de la respuesta.</p></div>
+ <div><h3>El borde avisa</h3><p>Azul escucha, amarillo piensa y coral habla. Se entiende de reojo.</p></div>
+ <div><h3>En reposo es un reloj</h3><p>Fondo negro, que en una pantalla AMOLED deja los píxeles apagados.</p></div>
+</div></div></section>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),cv=$('scr'),g=cv.getContext('2d'),N=93;
+const off=document.createElement('canvas');off.width=off.height=N;const og=off.getContext('2d');
+let img=og.createImageData(N,N);
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const SK={Coral:{b:['#5a1d33','#c9596d','#f58a90','#ffb3ad','#ffd9cf'],l:['#5a1d33','#e79a98','#ffcbbf','#ffe3d6','#fff4ea'],g:['#6b1238','#b51f55','#e63e6d','#ff7a8f']},
+ Laguna:{b:['#12294f','#2f6fa8','#4fa3d8','#86cdf0','#c5ecfb'],l:['#12294f','#86bcd8','#bfe6f2','#dff6fa','#ffffff'],g:['#2a1466','#5a35c4','#8a62f0','#bfa0ff']},
+ Miel:{b:['#4f2a10','#c98a2b','#f2b945','#ffd97a','#fff0b8'],l:['#4f2a10','#e6bd78','#ffe2a8','#fff1cf','#fffaf0'],g:['#6b1d10','#b8401f','#ef6a35','#ff9d63']}};
+const ST={idle:'Reposo',listen:'Escucha',think:'Piensa',speak:'Habla',happy:'Feliz',sleep:'Duerme'};
+const QA=[['¿Cuánto vendí hoy?','Llevas 23 ventas con Bold por 1.840.000 pesos. La más alta fue de 210.000.'],
+ ['¿Tengo correos importantes?','Tienes dos sin leer: tu proveedor confirmó la entrega y el contador pide una factura.'],
+ ['Cuéntame algo curioso','Los ajolotes pueden regenerar una pata completa. Yo, por ahora, solo me reinicio.']];
+const LEN={idle:75,listen:30,think:45,speak:30,happy:30,sleep:75},IM={};for(const s in LEN){IM[s]=new Image();IM[s].src='3d/'+s+'.jpg'}
+const ok=s=>IM[s].complete&&IM[s].naturalWidth;
+let look='3D',pst='idle';
+let skin='Coral',st='idle',t0=0,now=0,lvl=0,cell=5,heard='',reply='',vol=70,volT=-9,qi=0,job=0,blink=2,dim=1;
+const rgb=h=>(h.length===4&&(h='#'+h[1]+h[1]+h[2]+h[2]+h[3]+h[3]),[1,3,5].map(i=>parseInt(h.substr(i,2),16)));
+const px=(x,y,c)=>{x|=0;y|=0;if(x<0||y<0||x>=N||y>=N)return;const i=(y*N+x)*4,q=rgb(c);img.data[i]=q[0];img.data[i+1]=q[1];img.data[i+2]=q[2];img.data[i+3]=255};
+const ell=(cx,cy,rx,ry,p,e=2,line=true)=>{const f=(x,y)=>Math.abs((x-cx)/rx)**e+Math.abs((y-cy)/ry)**e;
+ for(let y=Math.floor(cy-ry-1);y<=cy+ry+1;y++)for(let x=Math.floor(cx-rx-1);x<=cx+rx+1;x++){if(f(x,y)>1)continue;
+  if(line&&(f(x-1,y)>1||f(x+1,y)>1||f(x,y-1)>1||f(x,y+1)>1)){px(x,y,p[0]);continue}
+  const s=2.35-1.05*(x-cx)/rx*.7-1.55*(y-cy)/ry+(((x+y)&1)?.28:-.28);px(x,y,p[Math.max(1,Math.min(4,Math.round(s)))])}};
+const gill=(x,y,a,len,p)=>{for(let i=0;i<len;i++){const q=i/len,X=x+Math.cos(a)*i,Y=y+Math.sin(a)*i-q*q*2,w=2.6*(1-q*.55);
+  for(let k=-Math.ceil(w)-1;k<=Math.ceil(w)+1;k++){const u=X-Math.sin(a)*k,v=Y+Math.cos(a)*k,m=Math.abs(k);
+   if(m<=w*.5)px(u,v,p[2]);else if(m<=w)px(u,v,p[1]);else if(i%3===0&&i>2)px(u,v,p[3])}}
+  px(x+Math.cos(a)*len,y+Math.sin(a)*len-2,p[3])};
+function lolo(t){img=og.createImageData(N,N);const S=SK[skin],m=calm?0:1,sl=st==='sleep',hp=st==='happy';
+ const bob=m*(hp?-Math.abs(Math.sin(t*8))*5:Math.sin(t*(sl?1:2))*1.1),cx=46,hy=43+bob+(sl?4:0),by=64+bob*.5;
+ for(let i=0;i<15;i++){const q=i/15,X=cx+11+i*1.25,Y=by+9-q*q*15+m*Math.sin(t*2.4+q*3)*q*2.5;ell(X,Y,5.2-q*3,4.6-q*2.4,i%4?S.b:S.g.concat(S.g[3]),2,false)}
+ ell(cx-7,by+12,5,3.4,S.b);ell(cx+7,by+12,5,3.4,S.b);ell(cx,by,13.5,13,S.b);ell(cx-.5,by+2,8.5,9.5,S.l,2,false);
+ const up=hp?-9:st==='listen'?-3*lvl:0;ell(cx-13,by-1+up,3.6,5,S.b);ell(cx+13,by-1+(hp?up:st==='think'?-9:up),3.6,5,S.b);
+ const open=st==='listen'?.25+lvl*.95:st==='speak'?.2+lvl*.4:hp?.8:sl?-.35:.12+.08*Math.sin(t*1.6)*m;
+ [[-10,.55],[-3,.08],[4,-.38]].forEach((r,i)=>{const a=r[1]+open*.42*(1-i*.35),L=12+open*6-i*1.2;gill(cx+20,hy+r[0],-a,L,S.g);gill(cx-20,hy+r[0],Math.PI+a,L,S.g)});
+ ell(cx,hy,24,16.5,S.b,2.5);ell(cx-15,hy+6,3.6,2,[S.g[3],S.g[3],S.g[3],S.g[3],S.g[3]],2,false);ell(cx+15,hy+6,3.6,2,[S.g[3],S.g[3],S.g[3],S.g[3],S.g[3]],2,false);
+ const ink='#1c0a18',shut=sl||(t%4.2<.13&&!hp),lx=st==='think'?1:0,ly=st==='think'?-2:0;
+ for(const s of[-1,1]){const x=cx+s*12,y=hy+.5;
+  if(hp){for(let i=-3;i<=3;i++){px(x+i,y+Math.abs(i)-2,ink);px(x+i,y+Math.abs(i)-1,ink)}}
+  else if(shut){for(let i=-3;i<=3;i++)px(x+i,y+1+(Math.abs(i)<2?1:0),ink)}
+  else{ell(x+lx,y+ly,3.4,4.3,[ink,ink,ink,ink,ink],2,false);px(x-1+lx,y-2+ly,'#fff');px(x+lx,y-2+ly,'#fff');px(x-1+lx,y-1+ly,'#fff');px(x+1+lx,y+2+ly,'#8d7f94')}}
+ const my=hy+7;if(st==='speak'&&lvl>.18){const h=1+lvl*3.4;ell(cx,my+1,4.4,h,[ink,ink,ink,ink,ink],2,false);if(h>2.4)ell(cx,my+h-.4,2.4,1.1,['#ff6b81','#ff6b81','#ff6b81','#ff6b81','#ff6b81'],2,false)}
+ else if(st==='listen')ell(cx,my+.5,1.8,1.8,[ink,ink,ink,ink,ink],2,false);
+ else if(hp)ell(cx,my+1,4.6,2.8,[ink,'#ff6b81',ink,ink,ink],2,false);
+ else for(let i=-5;i<=5;i++)px(cx+i,my+(Math.abs(i)>4?-1:Math.abs(i)>1?0:1)-(Math.abs(i)<1?1:0),ink);
+ if(st==='think')for(let i=0;i<3;i++){const on=((t*3|0)%4)>i;if(on)ell(cx+17+i*6,hy-19-i*3,1.4+i*.7,1.4+i*.7,['#ffe05c','#ffe05c','#ffe05c','#ffe05c','#fff'],2,false)}
+ if(hp)for(let i=0;i<5;i++){const a=i*1.26+t,X=cx+Math.cos(a)*36,Y=hy-4+Math.sin(a)*22;px(X,Y,'#ffe05c');px(X+1,Y,'#ffe05c');px(X-1,Y,'#ffe05c');px(X,Y+1,'#ffe05c');px(X,Y-1,'#ffe05c')}
+ if(st==='idle')for(let i=0;i<5;i++){const q=(t*.09*m+i*.21)%1,X=[14,24,72,79,66][i]+Math.sin(t+i)*1.5*m,Y=84-q*70;if(q<.9&&(X<20||X>70||Y>78)){px(X,Y,'#3b6f8f');px(X+1,Y,'#2a5069')}}
+ og.putImageData(img,0,0)}
+const wrap=(s,w)=>{const o=[];let l='';for(const x of s.split(' ')){const n=l?l+' '+x:x;if(g.measureText(n).width>w&&l){o.push(l);l=x}else l=n}if(l)o.push(l);return o};
+const txt=(s,x,y,z,c)=>{g.font='500 '+z+'px "Pixelify Sans",sans-serif';g.fillStyle=c;g.textAlign='center';g.textBaseline='middle';g.fillText(s,x,y)};
+const arc=(a,b,c,w=9)=>{g.beginPath();g.arc(233,233,224,a,b);g.strokeStyle=c;g.lineWidth=w;g.lineCap='round';g.stroke()};
+function draw(){const t=now,e=t-t0,H=Math.PI/2;
+ const target=st==='listen'?.35+.35*Math.abs(Math.sin(t*5.3))+.3*Math.abs(Math.sin(t*9.7)):st==='speak'?Math.abs(Math.sin(t*7))*.7+.3*Math.abs(Math.sin(t*12.1)):0;
+ lvl+=(target-lvl)*.5;
+ const small=(st==='speak'&&reply)||(st==='think'&&heard);cell+=((small?3:5)-cell)*(calm?1:.35);if(Math.abs(cell-(small?3:5))<.05)cell=small?3:5;
+ lolo(t);g.globalAlpha=1;g.fillStyle='#000';g.fillRect(0,0,466,466);g.imageSmoothingEnabled=false;
+ const w=N*cell,k=(5-cell)/2;
+ if(look==='3D'&&ok(st)){const W=466*cell/5,f=(s,u,a)=>{const i=Math.floor((calm?0:Math.max(0,u))*25)%LEN[s];g.globalAlpha=a;g.drawImage(IM[s],i%10*466,(i/10|0)*466,466,466,233-W/2,0,W,W)},q=Math.min(1,e/.18);g.imageSmoothingEnabled=true;if(q<1&&ok(pst))f(pst,t,1);f(st,e,q);g.globalAlpha=1}
+ else g.drawImage(off,Math.round(233-w/2),Math.round((1-k)*4+k*6),w,w);
+ const d=new Date(),clock=d.getHours()+':'+String(d.getMinutes()).padStart(2,'0');
+ if(st==='idle'||st==='happy'){txt(clock,233,64,44,'#fff');txt(t-hintT<2?'Mantén presionado':'Mantén para hablar',233,424,22,'#b9aeb8')}
+ if(st==='listen'){txt('Te escucho',233,64,34,'#6fd3ff');const a=.15+lvl*1.35;arc(-H-a,-H+a,'#6fd3ff');arc(H-a,H+a,'#6fd3ff')}
+ if(st==='think'){arc(t*4,t*4+1.3,'#ffe05c');if(heard){g.font='500 28px "Pixelify Sans",sans-serif';wrap('“'+heard+'”',330).slice(0,3).forEach((l,i)=>txt(l,233,296+i*36,28,'#ffe9a0'))}else txt('Pensando',233,64,34,'#ffe05c')}
+ if(st==='speak'){if(reply){const W=reply.split(' '),n=Math.min(W.length,1+Math.floor(e*3.6));g.font='500 30px "Pixelify Sans",sans-serif';const L=wrap(W.slice(0,n).join(' '),340);L.slice(-3).forEach((l,i)=>txt(l,233,290+i*40,30,'#fff'));arc(-H,-H+Math.PI*2*Math.min(1,n/W.length),'#ff8f86')}
+  else{txt('Hablando',233,64,34,'#ff8f86');arc(H-lvl*1.4,H+lvl*1.4,'#ff8f86')}}
+ if(st==='sleep'){for(let i=0;i<3;i++)txt('z',318+i*20,118-i*24+(calm?0:Math.sin(t*1.4+i)*4),22+i*7,'#9aa6d8')}
+ if(t-volT<1.2){arc(Math.PI*.75,Math.PI*2.25,'#33293a',12);if(vol)arc(Math.PI*.75,Math.PI*(.75+1.5*vol/100),'#fff',12);g.fillStyle='#000';g.fillRect(130,38,206,52);txt(vol?'Volumen '+vol:'Silencio',233,64,30,'#fff')}
+ const dt=st==='sleep'?.45:1;dim+=(dt-dim)*.2;if(dim<.99){g.fillStyle='rgba(0,0,0,'+(1-dim)+')';g.fillRect(0,0,466,466)}}
+let hintT=-9;
+const mark=()=>{for(const b of $('states').children)b.setAttribute('aria-pressed',b.dataset.s===st);for(const b of $('skins').children)b.setAttribute('aria-pressed',b.textContent===skin);for(const b of $('looks').children)b.setAttribute('aria-pressed',b.textContent===look);$('colors').hidden=look==='3D'};
+const set=s=>{pst=st;st=s;t0=now;mark()};
+const after=(ms,f)=>{const j=++job;setTimeout(()=>{if(j===job)f()},ms)};
+const answer=q=>{heard=q[0];reply=q[1];set('think');after(2300,()=>{set('speak');after(reply.split(' ').length/3.6*1000+2600,()=>{heard=reply='';set('idle')})})};
+const show=s=>{job++;heard=reply='';set(s)};
+$('ask').innerHTML=QA.map((q,i)=>'<button data-i="'+i+'">'+q[0]+'</button>').join('');
+$('states').innerHTML=Object.keys(ST).map(s=>'<button data-s="'+s+'">'+ST[s]+'</button>').join('');
+$('looks').innerHTML='<button>3D</button><button>Pixel art</button>';
+$('looks').onclick=e=>{const b=e.target.closest('button');if(b){look=b.textContent;mark()}};
+$('skins').innerHTML=Object.keys(SK).map(s=>'<button>'+s+'</button>').join('');
+$('ask').onclick=e=>{const b=e.target.closest('button');if(!b)return;show('listen');after(1500,()=>answer(QA[b.dataset.i]))};
+$('states').onclick=e=>{const b=e.target.closest('button');if(b)show(b.dataset.s)};
+$('skins').onclick=e=>{const b=e.target.closest('button');if(b){skin=b.textContent;mark()}};
+let held=0;const T=$('talk');
+const down=()=>{if(held)return;held=performance.now();T.classList.add('on');show('listen')};
+const up=()=>{if(!held)return;const ms=performance.now()-held;held=0;T.classList.remove('on');if(ms<250){show('idle');hintT=now}else answer(QA[qi++%QA.length])};
+T.onpointerdown=e=>{T.setPointerCapture(e.pointerId);down()};T.onpointerup=T.onpointercancel=up;T.oncontextmenu=e=>e.preventDefault();
+T.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();down()}};T.onkeyup=e=>{if(e.key===' '||e.key==='Enter')up()};T.onblur=up;
+$('power').onclick=()=>show(st==='sleep'?'idle':'sleep');
+let drag=null;cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag={y:e.clientY,v:vol,m:0}};
+cv.onpointermove=e=>{if(!drag)return;const d=drag.y-e.clientY;if(Math.abs(d)>10)drag.m=1;if(drag.m){vol=Math.max(0,Math.min(100,Math.round(drag.v+d/2)));volT=now}};
+cv.onpointerup=()=>{if(drag&&!drag.m){show('happy');after(2200,()=>set('idle'))}drag=null};cv.onpointercancel=()=>drag=null;
+document.fonts.load('500 30px "Pixelify Sans"');
+const h=location.hash.slice(1);if(ST[h])show(h);else if(h==='demo'){answer(QA[0]);job++;set('speak')}else mark();
+let last=0;const loop=ms=>{if(ms-last>=39){last=ms;now=ms/1000;draw()}requestAnimationFrame(loop)};requestAnimationFrame(loop);
+}
+</script></body></html>

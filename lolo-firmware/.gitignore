@@ -1,0 +1,5 @@
+build/
+managed_components/
+sdkconfig.old
+main/servidor_local.h
+build.log

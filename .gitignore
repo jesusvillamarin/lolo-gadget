@@ -1,0 +1,26 @@
+# El servidor es privado y tiene su propio git
+lolo-servidor/
+
+# Claves y datos personales: nunca van a git
+.dev.vars*
+servidor_local.h
+.env*
+*.pem
+
+# Se generan solos
+.DS_Store
+.cache/
+build/
+build.log
+managed_components/
+node_modules/
+.wrangler/
+worker-configuration.d.ts
+sdkconfig.old
+*.blend1
+
+# Cuadros sueltos de Blender (unos 100 MB): se rehacen con el .py de cada personaje
+personajes/*/frames/
+
+# Codigo de otros, solo de consulta
+muse-gadget-sdk/

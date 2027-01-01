@@ -1,0 +1,40 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+#define LADO 466
+typedef struct { uint16_t cp; int8_t x, y; uint8_t w, h, av; uint32_t off; } glifo_t;
+typedef struct { const uint8_t *px; const glifo_t *g; int n; int centro; } fuente_t;
+typedef enum { A_REPOSO, A_ESCUCHA, A_PIENSA, A_HABLA, A_FELIZ, A_DUERME, A_MIRA, A_MAREO, A_TOTAL } anim_t;
+
+esp_err_t pantalla_init(void);
+void pantalla_brillo(int pct);
+/* Apaga el panel de verdad. Para volver: despertar, esperar 60 ms y mostrar. */
+void pantalla_dormir(void);
+void pantalla_despertar(void);
+void pantalla_mostrar(void);
+void pantalla_limpiar(void);
+/* Dibuja un cuadro del personaje y lo envia. Devuelve false si no se pudo decodificar. */
+bool pantalla_cuadro(anim_t a, uint32_t ms);
+/* El personaje mirando hacia un lado: x a la derecha, y hacia abajo, de -1 a 1. */
+bool pantalla_mirada(float x, float y);
+/* Renglon centrado en y; borra lo que habia. Texto vacio = solo borrar. */
+void pantalla_texto(int y, const char *s, const fuente_t *f, uint32_t rgb);
+/* Como pantalla_texto, pero si no cabe se desliza segun el tiempo ms. */
+void pantalla_texto_largo(int y, const char *s, const fuente_t *f, uint32_t rgb, uint32_t ms);
+/* Arco del borde, en grados desde arriba y en sentido horario. ancho = 0 lo borra. */
+void pantalla_arco(int inicio, int ancho, uint32_t rgb);
+void pantalla_qr(const char *texto);
+/* Lienzo: se dibuja todo y se envia de una vez con lienzo_enviar(). Lo que cae fuera se recorta. */
+void lienzo_borrar(void);
+void lienzo_texto(int cx, int y, const char *s, const fuente_t *f, uint32_t rgb, uint32_t fondo);
+void lienzo_disco(int cx, int cy, int r, uint32_t rgb);
+void lienzo_barra(int x, int y, int w, int h, uint32_t rgb);
+/* Anillo del borde: el tramo entero en color fondo y encima los primeros 'ancho' grados en rgb. */
+void lienzo_anillo(int inicio, int ancho, uint32_t rgb, int total, uint32_t fondo);
+void lienzo_enviar(void);
+void lienzo_volcar(const char *nombre);     /* para pruebas: imprime la pantalla a media resolucion */
+const fuente_t *fuente_titulo(void);
+const fuente_t *fuente_grande(void);
+const fuente_t *fuente_hora(void);
+const fuente_t *fuente_texto(void);
