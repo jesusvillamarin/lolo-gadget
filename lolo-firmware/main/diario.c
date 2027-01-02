@@ -50,12 +50,12 @@ static void nuevo_dia(int32_t d)
 }
 static int tope(void) { return DI.limite ? (DI.limite + DI.perdon + (DI.extra_dia && DI.extra_dia == DI.dia ? DI.extra : 0)) * 60 : 0; }
 int diario_falta(void) { int m = tope(); return !m ? -1 : DI.seg >= m ? 0 : m - DI.seg; }
-static bool de_noche(void)
+bool diario_noche(void)
 {
     int m = diario_minuto(), a = DI.noche[0], b = DI.noche[1];
     return m >= 0 && a >= 0 && b >= 0 && a != b && (a < b ? m >= a && m < b : m >= a || m < b);
 }
-bool diario_descanso(void) { return !diario_falta() || de_noche(); }
+bool diario_descanso(void) { return !diario_falta() || diario_noche(); }
 void diario_perdonar(void) { if (!diario_falta()) { DI.perdon += (DI.seg - tope()) / 60 + 10; cambio(true); } }
 void diario_rato(uint32_t t, bool jugando)
 {

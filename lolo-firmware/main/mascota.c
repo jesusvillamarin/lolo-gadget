@@ -248,7 +248,8 @@ static void sola(uint32_t t)
     if (diario_descanso()) { empezar(X_DESCANSA, t); suena(S_BOSTEZO); return; }
     if (falta < 0 || falta > BOSTEZA_A) bostezo = false;
     else if (!bostezo) { bostezo = true; empezar(X_BOSTEZA, t); suena(S_BOSTEZO); return; }
-    if (voz_carta() == CARTA_NUEVA && (!carta || t - carta > 45000)) { carta = t | 1; suena(S_CORREO); }
+    if (voz_carta() != CARTA_NUEVA) carta = 0;
+    else if (t - s_t0 > 1500 && (!carta || t - carta > 45000)) { carta = t | 1; suena(S_CORREO); }
 }
 bool mascota_rato(uint32_t t, bool toca, int x, int y)
 {
@@ -269,7 +270,7 @@ bool mascota_rato(uint32_t t, bool toca, int x, int y)
     if (tapa(s_x)) return false;
     sola(t);
     uint32_t en = t - s_t0;
-    if (s_saludo && (int32_t)(t - s_saludo) >= 0 && t - s_saludo < 1000 && s_x == X_NADA) { suena(S_HOLA); s_saludo = (t - 1000) | 1; }
+    if (s_saludo && (int32_t)(t - s_saludo) >= 0 && t - s_saludo < 1000 && (s_x == X_NADA || s_x == X_DESCANSA)) { if (voz_carta() == CARTA_NUEVA) suena(S_CORREO); else if (s_x == X_NADA) suena(S_HOLA); s_saludo = (t - 1000) | 1; }
     if (s_x == X_COME) {
         int b = en < 900 ? 0 : en < 1600 ? 1 : en < 2300 ? 2 : 3;
         if (b > s_bocado) { s_bocado = b; suena(S_MORDISCO); }

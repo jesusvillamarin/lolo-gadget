@@ -21,6 +21,7 @@ void diario_guardar(void);
 void diario_rato(uint32_t t, bool jugando);      /* siempre; cuenta el tiempo y cambia de dia */
 int diario_minuto(void);                     /* minuto del dia, o -1 sin hora */
 bool diario_descanso(void);                  /* se acabo el tiempo de hoy, o es hora de dormir */
+bool diario_noche(void);                     /* es la hora de dormir que puso papa */
 int diario_falta(void);                      /* segundos que quedan, o -1 sin limite */
 void diario_perdonar(void);                  /* papa la volvio a prestar: diez minutos mas */
 void diario_cuidar(int puntos);

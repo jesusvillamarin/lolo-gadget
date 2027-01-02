@@ -66,6 +66,7 @@ static int s_mx0, s_my0, s_mbot; static uint32_t s_mhasta, s_mbot_hasta;      /*
 #endif
 static uint32_t s_mareo;                /* cuanto llevaba mareada la ultima vez que la agitaron */
 static uint32_t s_oido_t, s_avisa_sonido;
+static uint32_t s_correo;               /* cuando sonar porque llego un mensaje de papa */
 static int s_cuenta = -1;               /* por contar al servidor: empezo a sonar (1) o se callo (0) */
 static uint32_t s_disparo;              /* la ultima foto */
 static i2c_master_dev_handle_t s_pmu;
@@ -369,7 +370,7 @@ static void tacto(uint32_t t)
         else if (eje == 1 && abs(dx) > 60 && (s_modo == M_REPOSO || s_modo == M_FELIZ)) { poner(M_AJUSTES); panel_abrir(t); }
     } else if (toca) {
         toca = roce = false;
-        if (!eje && !comido && t - t0 < 700 && s_modo == M_REPOSO) poner(M_FELIZ);
+        if (!eje && !comido && t - t0 < 700 && s_modo == M_REPOSO) poner(voz_carta() == CARTA_NUEVA && voz_carta_oir() ? M_PIENSA : M_FELIZ);
         else if (!eje && !comido && t - t0 < 700 && s_modo == M_NOTA) siguiente_nota();
         else if (!eje && !comido && t - t0 < 700 && s_modo == M_ENLACE && y0 > 380 && red_pagina() == 1) red_agregar();
         else if (!eje && !comido && s_modo == M_FOTO) disparar(t);
@@ -444,6 +445,14 @@ static void papa(uint32_t t)
     int v = voz_sonar();
     if (v >= 0 && s_modo != M_RED) sonar(v);
     if (s_cuenta >= 0 && voz_pedir(s_cuenta ? "{\"t\":\"sonando\",\"si\":1}" : "{\"t\":\"sonando\",\"si\":0}")) s_cuenta = -1;
+    /* llego un mensaje de papa: la despierta y suena, salvo boca abajo o de noche; ahi espera */
+    static bool habia; bool carta = voz_carta() == CARTA_NUEVA;
+    if (carta && !habia && !s_abajo && !diario_noche()) {
+        if (s_modo == M_DUERME) { despertar(); s_por_mover = true; s_correo = t + 300; }
+        else if (s_modo == M_REPOSO) { s_uso = t; s_correo = t; }
+    }
+    habia = carta;
+    if (s_correo && (int32_t)(t - s_correo) >= 0) { s_correo = 0; if (s_modo == M_REPOSO) suena(S_CORREO); }      /* la mascota lo anuncia sola */
     uint32_t c = voz_conexion();
     if (!c) return;
     bool hay = diario_novedad();
@@ -486,6 +495,7 @@ static void pintar(uint32_t t)
         static int b = -1; static uint32_t tb;
         if (!tb || t - tb > 30000) { tb = t; b = lolo_bateria(); }
         if (t < s_aviso_hasta) { strlcpy(abajo, s_aviso, sizeof abajo); c1 = 0xFFFFFF; }
+        else if (voz_carta() == CARTA_NUEVA) { strlcpy(abajo, "Toca: hay un mensaje", sizeof abajo); c1 = 0xFF8FB8; }
         else if (red_estado() != RED_LISTA) strlcpy(abajo, "Buscando el Wi-Fi", sizeof abajo);
         else if (b >= 0 && b <= 15 && s_usb) snprintf(abajo, sizeof abajo, "Cargando %d%%", b);
         else if (b >= 0 && b <= 15) { snprintf(abajo, sizeof abajo, "Batería %d%%", b); c1 = 0xFF6A6A; }

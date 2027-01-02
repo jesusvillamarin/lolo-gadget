@@ -1,6 +1,9 @@
 # Versiones
 
-## v1.0 (2027-01-02)
+## v1.0.1 (2027-01-01)
+- Un mensaje de papá despierta a Lolo y suena, también fuera del modo mascota. De noche o boca abajo espera en silencio.
+
+## v1.0 (2027-01-01)
 Lolo es un juguete, sin inteligencia artificial en el modo mascota.
 - **Rutinas con dibujos** para la mañana y la noche, con aviso a la hora que elijas.
 - **Juegos:** estatuas (baila y se congela) y respirar con Lolo, además de las burbujas.
