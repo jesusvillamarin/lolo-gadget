@@ -29,7 +29,10 @@ En Ajustes > Modo mascota. La primera vez se crea un PIN de 4 números.
 
 | Gesto | Qué hace |
 |---|---|
-| Tocar la manzana, la pelota o la luna | Come, juega a las burbujas o duerme |
+| Tocar la manzana o la luna | Come o duerme |
+| Tocar la pelota | Burbujas, estatuas o respirar |
+| Tocar la mochila | Rutina, disfraces o álbum de stickers |
+| Tocar el sobre | Reproduce un mensaje de papá |
 | Acariciarlo o tocarlo | Mimos y risas |
 | Mantener el botón de arriba y hablar | Repite lo que oye, sin enviarlo a ninguna parte |
 | Agitarlo | Se marea |
@@ -37,10 +40,19 @@ En Ajustes > Modo mascota. La primera vez se crea un PIN de 4 números.
 
 Si se olvida el PIN, `idf.py erase-flash` lo borra junto con el Wi-Fi y los ajustes.
 
-## Animaciones
+## Probar sin la placa
+```sh
+lolo-firmware/pruebas/simulador/simular.sh /tmp/lolo     # macOS, con brew install jpeg-turbo
+```
+
+Corre la mascota de verdad con un dedo simulado, revisa lo que pasa y guarda fotos de la pantalla.
+
+## Animaciones e iconos
 ```sh
 blender -b -P personajes/capsula/capsula.py -- anim personajes/capsula/frames
 cd lolo-firmware && uv run --with pillow --with numpy tools/empacar.py ../personajes/capsula/frames
+cd .. && blender -b -P personajes/capsula/capsula.py -- puntos lolo-firmware/main      # dónde van sombreros y gafas
+cd lolo-firmware && uv run --with pillow tools/iconos.py
 ```
 
 ## Versiones

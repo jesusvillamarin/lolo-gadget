@@ -13,7 +13,6 @@
 #include "red.h"
 #include "voz.h"
 
-#define VERSION "0.9"
 #define ROSA 0xFF5F8F
 #define GRIS 0x9C92B0
 #define BOTON 0x2B2438
@@ -73,7 +72,7 @@ void ajustes_rato(uint32_t t)
 
 /* ---------------------------------------------------------------- panel */
 typedef enum { T_RANGO, T_OPCION, T_ACCION, T_ESTADO } tipo_t;
-typedef enum { AC_NADA, AC_MEMORIA, AC_WIFI, AC_MASCOTA, AC_PIN, AC_APAGAR } accion_t;
+typedef enum { AC_NADA, AC_MEMORIA, AC_WIFI, AC_MASCOTA, AC_PIN, AC_PANEL, AC_FOTO, AC_APAGAR } accion_t;
 typedef struct { const char *titulo, *pie; tipo_t tipo; ajuste_t a; const char **op, **detalle; accion_t acc; } pagina_t;
 #define RANGO(t, x) { .titulo = t, .pie = "Toca o desliza arriba y abajo", .tipo = T_RANGO, .a = x }
 #define OPCION(t, p, x, o) { .titulo = t, .pie = p, .tipo = T_OPCION, .a = x, .op = o }
@@ -88,6 +87,8 @@ static const pagina_t PAG[] = {
     OPCION("Dormir después de", "Toca para cambiar", AJ_DORMIR, DORMIR),
     ACCION("Modo mascota", "Un juguete, sin internet", AC_MASCOTA),
     ACCION("PIN de papá", "Para salir del modo mascota", AC_PIN),
+    ACCION("Panel de papá", "Límites y mensajes, en tu celular", AC_PANEL),
+    ACCION("Tomar fotos", "Lolo dispara tu cámara", AC_FOTO),
     ACCION("Memoria", "Olvidar lo que hablamos", AC_MEMORIA),
     ACCION("Wi-Fi", "Agregar mi celular u otra red", AC_WIFI),
     { .titulo = "Estado", .tipo = T_ESTADO },
@@ -173,6 +174,8 @@ static void ejecutar(accion_t a, uint32_t t)
     else if (a == AC_WIFI) { pantalla_limpiar(); pantalla_texto(CENTRO, "Abriendo Wi-Fi", fuente_texto(), 0xFFFFFF); vTaskDelay(pdMS_TO_TICKS(600)); red_agregar(); }
     else if (a == AC_MASCOTA) s_pide = PIDE_MASCOTA;
     else if (a == AC_PIN) s_pide = PIDE_PIN;
+    else if (a == AC_PANEL) s_pide = PIDE_PANEL;
+    else if (a == AC_FOTO) s_pide = PIDE_FOTO;
     else if (a == AC_APAGAR) lolo_apagar();
     s_sucio = true;
 }

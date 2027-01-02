@@ -7,7 +7,26 @@ static v3 s_g, s_lenta, s_quieta, s_centro;  /* gravedad rapida, lenta, la del u
 static bool s_hay, s_reposo, s_armada, s_lev, s_agi, s_tanda, s_abajo;
 static uint32_t s_t, s_movio, s_golpe, s_salio, s_sacudon, s_volteo, s_levanto;
 static int s_vista;
-static float s_sacude, s_mx, s_my;
+static float s_sacude, s_mx, s_my, s_fuerza;
+static float s_peso = 1, s_onda, s_ritmo;    /* pasos: el peso medio, su sube y baja, y cada cuanto llegan */
+static uint32_t s_paso;
+static bool s_arriba;
+static int s_seguidos, s_pasos;
+/* Caminar hace subir y bajar el peso a ritmo parejo. Los primeros seis pasos seguidos se cuentan juntos: asi un
+ * movimiento suelto no suma. Sirve igual leyendo cada 40 ms que cada 100, con la pantalla apagada. */
+static void contar_pasos(uint32_t t, float peso, float dt)
+{
+    s_peso += (peso - s_peso) * dt / (800 + dt);
+    s_onda += (peso - s_peso - s_onda) * dt / (50 + dt);
+    if (s_arriba) { if (s_onda < -.02f) s_arriba = false; }
+    else if (s_onda > .06f) {
+        float cada = t - s_paso;
+        s_arriba = true; s_paso = t;
+        if (cada < 250 || cada > 1100 || s_sacude > 60 || (s_ritmo && fabsf(cada - s_ritmo) > s_ritmo * .45f)) { s_seguidos = 0; s_ritmo = 0; return; }
+        s_ritmo = s_ritmo ? s_ritmo + (cada - s_ritmo) * .3f : cada;
+        if (++s_seguidos == 6) s_pasos += 6; else if (s_seguidos > 6) s_pasos++;
+    }
+}
 
 static float largo(v3 a) { return sqrtf(a.x * a.x + a.y * a.y + a.z * a.z); }
 static v3 resta(v3 a, v3 b) { return (v3){ a.x - b.x, a.y - b.y, a.z - b.z }; }
@@ -27,6 +46,8 @@ void mov_dato(uint32_t t, float x, float y, float z)
     float fuerza = largo(resta(a, s_lenta));             /* cuanto se aparta de la gravedad: mover, golpear, agitar */
     acerca(&s_lenta, a, dt / (500 + dt));
     if (fuerza > .35f) s_golpe = t;
+    s_fuerza *= expf(-dt / 150); if (fuerza > s_fuerza) s_fuerza = fuerza;
+    contar_pasos(t, largo(a), dt);
 
     /* Agitar es mucha fuerza sostenida: un golpe es una sola lectura y caminar no llega a tanto.
      * Cuenta una vez por tanda: a quien trota con ella en el bolsillo no lo molesta todo el camino. */
@@ -67,6 +88,8 @@ bool mov_agitada(void) { bool r = s_agi; s_agi = false; return r; }
 bool mov_sacudiendo(void) { return s_tanda && s_sacude > 90; }
 bool mov_boca_abajo(void) { return s_abajo; }
 bool mov_calmada(void) { return !s_hay || s_t - s_golpe > 1000; }
+float mov_fuerza(void) { return s_fuerza; }
+int mov_pasos(void) { int n = s_pasos; s_pasos = 0; return n; }
 void mov_mirar(float *x, float *y) { *x = s_mx; *y = s_my; }
 void mov_centrar(void) { s_centro = s_g; s_mx = s_my = 0; }
 void mov_olvidar(void) { s_armada = s_reposo = s_lev = s_agi = false; s_sacude = 0; s_movio = s_t; }

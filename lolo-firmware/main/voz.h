@@ -23,6 +23,16 @@ typedef struct { int16_t hz, ms; } nota_t;   /* hz 0 = silencio, negativo = ruid
 void voz_melodia(const nota_t *n, int cuantas);      /* n debe seguir existiendo mientras suena */
 void voz_muestra(void);                      /* presenta la voz elegida en los ajustes */
 bool voz_pedir(const char *json);            /* orden suelta al servidor; false si no hay conexion */
+/* Mensajes grabados por papa desde el panel. Llegan solos y se guardan en la memoria de la placa. */
+typedef enum { CARTA_NO, CARTA_OIDA, CARTA_NUEVA } carta_t;
+carta_t voz_carta(void);
+bool voz_carta_oir(void);                    /* la reproduce; al terminar entera avisa al servidor */
+uint32_t voz_conexion(void);                 /* cambia cada vez que se conecta */
+bool voz_informar(const char *json);         /* el estado; reemplaza al que aun no salio */
+bool voz_plan(char *o, size_t n);            /* el plan de papa, una vez, cuando llega */
+int voz_sonar(void);                         /* 1 o 0 una vez cuando piden que suene o que se calle; -1 si nada */
+bool voz_codigo(char *codigo, size_t n, char *url, size_t m);      /* la respuesta a "enlazar", una vez */
+void voz_fuerte(bool si);                    /* para encontrarla: suena duro aunque sea juguete */
 bool voz_olvido(void);                       /* true una vez, cuando el servidor borro la memoria */
 bool voz_aviso(char *o, size_t n);           /* el servidor quiere contar algo: copia el texto y lo borra */
 void voz_callada(bool si);                    /* boca abajo: los avisos llegan solo como texto */

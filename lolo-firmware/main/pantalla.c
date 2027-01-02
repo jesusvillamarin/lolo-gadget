@@ -16,6 +16,7 @@
 #include "freertos/semphr.h"
 #include "qrcode.h"
 #include "fuentes.h"
+#include "puntos.h"
 
 static const char *TAG = "pantalla";
 #define TE_GPIO GPIO_NUM_13
@@ -33,6 +34,8 @@ static uint8_t *s_dma[2];
 static int s_cual;
 static uint16_t *s_fb;              /* pantalla completa, RGB565 big endian */
 static uint8_t *s_img;              /* cuadro decodificado */
+#define COPETE 72                   /* filas libres encima de s_img, para los sombreros */
+static uint16_t *s_lona;            /* donde empiezan esas filas */
 static const uint8_t *s_pak;
 static const cab_t *s_cab;
 static const est_t *s_est;
@@ -93,27 +96,93 @@ void pantalla_despertar(void) { orden(0x11); }
 void pantalla_mostrar(void) { orden(0x29); }
 #define MAX_ADORNOS 10
 static adorno_t s_ad[MAX_ADORNOS];
-static int s_nad, s_nad_antes;
-/* Dibuja un icono sobre una imagen de ancho x alto. */
-static void estampar(uint16_t *d, int ancho, int alto, int cx, int cy, const icono_t *ic, int pct, int alfa)
+static int s_nad;
+static bool s_cambio_ad, s_copete;  /* los adornos no son los del ultimo cuadro; ese cuadro uso las filas de encima */
+/* Un color de 16 bits abierto en 32, con huecos entre los canales: se mezclan los tres de una vez. k de 0 a 32. */
+#define ABRE(c) (((c) | (uint32_t)(c) << 16) & 0x07E0F81F)
+static inline uint32_t entre(uint32_t a, uint32_t b, int k) { return (a * (32 - k) + b * k) >> 5 & 0x07E0F81F; }
+static inline void poner(uint16_t *p, uint32_t c, int a)      /* a de 0 a 255 */
 {
-    int l = ic->lado * pct / 100, x0 = cx - l / 2, y0 = cy - l / 2;
-    if (l < 2) return;
-    for (int j = 0; j < l; j++) for (int i = 0; i < l; i++) {
-        int X = x0 + i, Y = y0 + j;
-        if (X < 0 || X >= ancho || Y < 0 || Y >= alto) continue;
-        const uint8_t *p = ic->px + (j * ic->lado / l * ic->lado + i * ic->lado / l) * 3;
-        int a = p[2] * alfa / 255;
-        if (!a) continue;
-        int s = p[0] << 8 | p[1], f = __builtin_bswap16(d[Y * ancho + X]);
-        int r = ((s >> 11) * a + (f >> 11) * (255 - a)) / 255, g = ((s >> 5 & 63) * a + (f >> 5 & 63) * (255 - a)) / 255, b = ((s & 31) * a + (f & 31) * (255 - a)) / 255;
-        d[Y * ancho + X] = __builtin_bswap16(r << 11 | g << 5 | b);
+    int k = (a * 33) >> 8;
+    if (k < 32) c = entre(ABRE(__builtin_bswap16(*p)), c, k);
+    *p = __builtin_bswap16(c | c >> 16);
+}
+/* La parte del icono que no es transparente: los disfraces dejan mucho vacio alrededor. Se mide una vez. */
+typedef struct { const uint8_t *px; int16_t x0, y0, x1, y1; } util_t;
+static const util_t *util(const icono_t *ic)
+{
+    static util_t t[24]; static int sigue;
+    for (int i = 0; i < 24; i++) if (t[i].px == ic->px) return &t[i];
+    util_t *u = &t[sigue++ % 24];
+    *u = (util_t){ ic->px, ic->lado, ic->lado, 0, 0 };
+    for (int j = 0; j < ic->lado; j++) for (int i = 0; i < ic->lado; i++) if (ic->px[(j * ic->lado + i) * 3 + 2]) {
+        if (i < u->x0) u->x0 = i;
+        if (i >= u->x1) u->x1 = i + 1;
+        if (j < u->y0) u->y0 = j;
+        u->y1 = j + 1;
+    }
+    return u;
+}
+/* Agrandado o girado: el color del vecino mas cercano y el borde suavizado entre los cuatro. u, v en 1/65536 de pixel.
+ * k: x0, y0, x1, y1 y lo que avanzan u y v por columna. Se compila dos veces, una por cada valor de fino. */
+static inline __attribute__((always_inline)) void filas(uint16_t *d, int ancho, const icono_t *ic, const int k[6], float cx, float cy, float ux, float uy, float u0, int alfa, bool fino)
+{
+    const int lado = ic->lado, paso = lado * 3, ultimo = lado - 1, du = k[4], dv = k[5];
+    const uint8_t *px = ic->px;
+    for (int Y = k[1]; Y < k[3]; Y++) {
+        int u = (k[0] - cx) * ux + (Y - cy) * uy + u0, v = (Y - cy) * ux - (k[0] - cx) * uy + u0;
+        uint16_t *o = d + Y * ancho + k[0], *fin = o + k[2] - k[0];
+        for (; o < fin; o++, u += du, v += dv) {
+            int i = u >> 16, j = v >> 16;
+            if ((unsigned)i >= (unsigned)ultimo || (unsigned)j >= (unsigned)ultimo) continue;
+            const uint8_t *p = px + j * paso + i * 3, *r = p + paso;
+            if (!(p[2] | p[5] | r[2] | r[5])) continue;
+            int fu = u >> 11 & 31, fv = v >> 11 & 31, a = p[2] & p[5] & r[2] & r[5];
+            if (a != 255) { a = ((p[2] * (32 - fu) + p[5] * fu) * (32 - fv) + (r[2] * (32 - fu) + r[5] * fu) * fv) >> 10; if (!a) continue; }
+            a = a * alfa >> 8;
+            if (fino) { poner(o, entre(entre(ABRE(p[0] << 8 | p[1]), ABRE(p[3] << 8 | p[4]), fu), entre(ABRE(r[0] << 8 | r[1]), ABRE(r[3] << 8 | r[4]), fu), fv), a); continue; }
+            const uint8_t *z = (fv > 15 ? r : p) + (fu > 15 ? 3 : 0);
+            if (a >= 250) *o = (uint16_t)(z[1] << 8 | z[0]);
+            else poner(o, ABRE(z[0] << 8 | z[1]), a);
+        }
     }
 }
-void pantalla_adornos(const adorno_t *a, int n) { s_nad = n > MAX_ADORNOS ? MAX_ADORNOS : n; if (s_nad) memcpy(s_ad, a, s_nad * sizeof *a); }
-static bool cuadro(int k)
+/* Dibuja un icono sobre una imagen de ancho x alto, centrado en cx, cy. */
+static void estampar(uint16_t *d, int ancho, int alto, float cx, float cy, const icono_t *ic, int pct, int alfa, float giro)
 {
-    if (k == s_antes && !s_nad && !s_nad_antes) return true;
+    const int lado = ic->lado, paso = lado * 3;
+    if (pct * lado < 200) return;
+    const util_t *q = util(ic);
+    if (q->x1 <= q->x0) return;
+    if (pct == 100 && !giro) {
+        int x0 = lroundf(cx) - lado / 2, y0 = lroundf(cy) - lado / 2;
+        int i0 = x0 + q->x0 < 0 ? -x0 : q->x0, i1 = x0 + q->x1 > ancho ? ancho - x0 : q->x1;
+        for (int j = y0 + q->y0 < 0 ? -y0 : q->y0; j < q->y1 && y0 + j < alto; j++) for (int i = i0; i < i1; i++) {
+            const uint8_t *p = ic->px + j * paso + i * 3;
+            if (p[2]) poner(&d[(y0 + j) * ancho + x0 + i], ABRE(p[0] << 8 | p[1]), p[2] * alfa >> 8);
+        }
+        return;
+    }
+    float e = pct / 100.f, c = cosf(giro), s = sinf(giro), hw = (q->x1 - q->x0) / 2.f + 1, hh = (q->y1 - q->y0) / 2.f + 1;
+    float bx = (q->x0 + q->x1 - lado) / 2.f, by = (q->y0 + q->y1 - lado) / 2.f, mx = cx + e * (c * bx - s * by), my = cy + e * (s * bx + c * by);
+    float ax = e * (fabsf(c) * hw + fabsf(s) * hh) + 1, ay = e * (fabsf(s) * hw + fabsf(c) * hh) + 1;
+    int x0 = mx - ax, x1 = mx + ax + 1, y0 = my - ay, y1 = my + ay + 1;
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > ancho ? ancho : x1; y1 = y1 > alto ? alto : y1;
+    const int k[6] = { x0, y0, x1, y1, c / e * 65536, -s / e * 65536 };
+    const float u0 = (lado / 2.f - .5f) * 65536, ux = c / e * 65536, uy = s / e * 65536;
+    /* tan grande se notan los cuadritos: mezcla tambien el color, que es mas lento */
+    if (pct > 130) filas(d, ancho, ic, k, cx, cy, ux, uy, u0, alfa, true); else filas(d, ancho, ic, k, cx, cy, ux, uy, u0, alfa, false);
+}
+void pantalla_adornos(const adorno_t *a, int n)
+{
+    n = n > MAX_ADORNOS ? MAX_ADORNOS : n;
+    if (n == s_nad && (!n || !memcmp(s_ad, a, n * sizeof *a))) return;
+    s_nad = n; s_cambio_ad = true;
+    if (n) memcpy(s_ad, a, n * sizeof *a);
+}
+/* Deja el cuadro k en s_img, con sus adornos. */
+static bool armar(int k, bool *copete)
+{
     jpeg_dec_io_t io = { .inbuf = (uint8_t *)s_pak + s_cab->datos + s_ind[k].off, .inbuf_len = s_ind[k].len, .outbuf = s_img };
     jpeg_dec_header_info_t inf;
     if (jpeg_dec_parse_header(s_jpg, &io, &inf) != JPEG_ERR_OK || inf.width != s_cab->w || inf.height != s_cab->h ||
@@ -121,11 +190,52 @@ static bool cuadro(int k)
         ESP_LOGE(TAG, "cuadro %d ilegible", k);
         return false;
     }
-    s_antes = k; s_nad_antes = s_nad;
-    for (int i = 0; i < s_nad; i++) estampar((uint16_t *)s_img, s_cab->w, s_cab->h, s_ad[i].x - s_cab->x, s_ad[i].y - s_cab->y, s_ad[i].ic, s_ad[i].pct, s_ad[i].alfa);
-    xSemaphoreTake(s_te, 0);
-    xSemaphoreTake(s_te, pdMS_TO_TICKS(20));     /* empieza con el barrido, para no partir la imagen */
-    enviar((uint16_t *)s_img, s_cab->w, s_cab->x, s_cab->y, s_cab->w, s_cab->h);
+    memset(s_lona, 0, COPETE * s_cab->w * 2);
+    for (int i = 0; i < s_nad; i++) {
+        const adorno_t *a = &s_ad[i];
+        float x = a->x, y = a->y, g = 0;
+        if (a->pega) {
+            const int16_t *p = PUNTOS[k] + (a->pega == PEGA_CARA ? 3 : 0);
+            float sube = a->pega == PEGA_CABEZA ? a->ic->lado * a->pct / 200.f : 0;
+            g = p[2] * (float)M_PI / 1800;
+            x = p[0] / 10.f + cosf(g) * a->x - sinf(g) * (a->y - sube); y = p[1] / 10.f + sinf(g) * a->x + cosf(g) * (a->y - sube);
+        }
+        *copete |= y - a->ic->lado * a->pct / 180.f < s_cab->y;
+        estampar(s_lona, s_cab->w, s_cab->h + COPETE, x - s_cab->x, y - s_cab->y + COPETE, a->ic, a->pct, a->alfa, g);
+    }
+    return true;
+}
+static void sincronizar(void) { xSemaphoreTake(s_te, 0); xSemaphoreTake(s_te, pdMS_TO_TICKS(20)); }      /* empieza con el barrido, para no partir la imagen */
+static bool cuadro(int k)
+{
+    bool copete = false;
+    if (k == s_antes && !s_cambio_ad) return true;
+    if (!armar(k, &copete)) return false;
+    s_antes = k; s_cambio_ad = false;
+    int sube = copete || s_copete ? COPETE : 0;      /* una vez mas al quitarlo, para borrarlo */
+    s_copete = copete;
+    sincronizar();
+    enviar((uint16_t *)s_img - sube * s_cab->w, s_cab->w, s_cab->x, s_cab->y - sube, s_cab->w, s_cab->h + sube);
+    return true;
+}
+bool pantalla_inflada(anim_t a, uint32_t ms, int pct)
+{
+    const est_t *e = &s_est[a];
+    bool copete = false;
+    if (!armar(e->primero + (ms * e->fps / 1000) % e->n, &copete)) return false;
+    s_antes = -1; s_cambio_ad = true; s_copete = false;
+    const int w = s_cab->w, h = s_cab->h + COPETE, W = (w * INFLA_MAX / 100 + 3) & ~1, H = (h * INFLA_MAX / 100 + 3) & ~1;
+    const int px = s_cab->x + w / 2, py = s_cab->y + s_cab->h * 3 / 4;      /* crece desde la barriga */
+    const int x0 = (px - W / 2) & ~1, y1 = (py + s_cab->h * INFLA_MAX / 400 + 3) & ~1, y0 = y1 - H < 0 ? 0 : (y1 - H) & ~1, paso = 6553600 / pct;
+    for (int Y = y0; Y < y1; Y++) {
+        uint16_t *d = s_fb + Y * LADO + x0;
+        int j = ((Y - py) * paso >> 16) + COPETE + s_cab->h * 3 / 4, i = (x0 - px) * paso + (w / 2 << 16);
+        if (j < 0 || j >= h) { memset(d, 0, W * 2); continue; }
+        const uint16_t *o = s_lona + j * w;
+        for (int X = 0; X < W; X++, i += paso) d[X] = (unsigned)(i >> 16) < w ? o[i >> 16] : 0;
+    }
+    sincronizar();
+    enviar_fb(x0, y0, W, y1 - y0);
     return true;
 }
 bool pantalla_cuadro(anim_t a, uint32_t ms) { const est_t *e = &s_est[a]; return cuadro(e->primero + (ms * e->fps / 1000) % e->n); }
@@ -245,7 +355,7 @@ void pantalla_tramos(const tramo_t *a, int n)
     }
     orillas();
 }
-void lienzo_icono(int cx, int cy, const icono_t *ic, int pct, int alfa) { estampar(s_fb, LADO, LADO, cx, cy, ic, pct, alfa); }
+void lienzo_icono(int cx, int cy, const icono_t *ic, int pct, int alfa) { estampar(s_fb, LADO, LADO, cx, cy, ic, pct, alfa, 0); }
 void pantalla_boton(int cx, int cy, int r, uint32_t fondo, const icono_t *ic, int pct)
 {
     lienzo_disco(cx, cy, r, fondo);
@@ -314,8 +424,7 @@ void lienzo_anillo(int inicio, int ancho, uint32_t rgb, int total, uint32_t fond
 }
 void lienzo_enviar(void)
 {
-    xSemaphoreTake(s_te, 0);
-    xSemaphoreTake(s_te, pdMS_TO_TICKS(20));
+    sincronizar();
     enviar_fb(0, 0, LADO, LADO);
 }
 void lienzo_volcar(const char *nombre)
@@ -324,8 +433,8 @@ void lienzo_volcar(const char *nombre)
     for (int y = 0; y < LADO; y += 2) {
         for (int x = 0; x < LADO; x += 2) {
             int i = x - s_cab->x, j = y - s_cab->y;
-            bool cara = s_antes >= 0 && i >= 0 && i < s_cab->w && j >= 0 && j < s_cab->h;
-            printf("%04x", __builtin_bswap16(cara ? ((uint16_t *)s_img)[j * s_cab->w + i] : s_fb[y * LADO + x]));
+            bool cara = s_antes >= 0 && i >= 0 && i < s_cab->w && j >= (s_copete ? -COPETE : 0) && j < s_cab->h;
+            printf("%04x", __builtin_bswap16(cara ? s_lona[(j + COPETE) * s_cab->w + i] : s_fb[y * LADO + x]));
         }
         printf("\n");
         if (y % 32 == 0) vTaskDelay(1);
@@ -354,15 +463,19 @@ static esp_err_t abrir_animaciones(void)
     ESP_RETURN_ON_FALSE(!memcmp(s_cab->magia, "LOLO", 4) && s_cab->n == A_TOTAL, ESP_ERR_INVALID_VERSION, TAG, "anim.bin invalido");
     s_est = (const est_t *)(s_cab + 1);
     s_ind = (const ind_t *)(s_est + s_cab->n);
-    s_img = jpeg_calloc_align(s_cab->w * s_cab->h * 2, 16);
+    int total = 0; for (int i = 0; i < s_cab->n; i++) total += s_est[i].n;
+    ESP_RETURN_ON_FALSE(total == sizeof PUNTOS / sizeof PUNTOS[0], ESP_ERR_INVALID_VERSION, TAG, "puntos.h no es de este anim.bin");
+    s_lona = jpeg_calloc_align(s_cab->w * (s_cab->h + COPETE) * 2, 16);      /* w es multiplo de 16: s_img tambien queda alineado */
+    s_img = (uint8_t *)(s_lona + COPETE * s_cab->w);
     jpeg_dec_config_t c = DEFAULT_JPEG_DEC_CONFIG();
     c.output_type = JPEG_PIXEL_FORMAT_RGB565_BE;
-    ESP_RETURN_ON_FALSE(s_img && jpeg_dec_open(&c, &s_jpg) == JPEG_ERR_OK, ESP_ERR_NO_MEM, TAG, "decodificador");
+    ESP_RETURN_ON_FALSE(s_lona && jpeg_dec_open(&c, &s_jpg) == JPEG_ERR_OK, ESP_ERR_NO_MEM, TAG, "decodificador");
     ESP_LOGI(TAG, "personaje %dx%d en %d,%d", s_cab->w, s_cab->h, s_cab->x, s_cab->y);
     return ESP_OK;
 }
 esp_err_t pantalla_init(void)
 {
+    esp_log_level_set("QRCODE", ESP_LOG_WARN);      /* escribe el texto del codigo, que trae claves */
     s_libres = xSemaphoreCreateCounting(2, 2);
     s_te = xSemaphoreCreateBinary();
     for (int i = 0; i < 2; i++) s_dma[i] = heap_caps_malloc(TROZO, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);

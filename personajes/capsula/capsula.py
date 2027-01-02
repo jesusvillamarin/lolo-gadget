@@ -1,4 +1,5 @@
 # Capsula de cristal: modelo, poses y render. Uso: blender -b -P capsula.py -- stills|anim SALIDA [estados]
+#   puntos CARPETA_MAIN escribe puntos.h: donde quedan la cabeza y la cara en cada cuadro, para ponerle sombreros y gafas
 import bpy, math, sys, os
 import numpy as np
 from mathutils import Vector
@@ -113,6 +114,16 @@ except Exception as x: print('CPU',x)
 S.render.resolution_x=S.render.resolution_y=466; S.render.resolution_percentage=100; S.view_settings.view_transform='Standard'
 S.render.image_settings.file_format='PNG'; S.render.image_settings.color_mode='RGB'
 if MODE=='stills' and not ONLY: pose('idle',.1); bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.path.dirname(os.path.abspath(__file__)),'capsula.blend'))
+if MODE=='puntos':
+    from bpy_extras.object_utils import world_to_camera_view as ve
+    def px(x,y,z): bpy.context.view_layer.update(); v=ve(S,cam,root.matrix_world@Vector((x,y,z))); return np.array([233+(v.x-.5)*466*.9,233-6-(v.y-.5)*466*.9])   # escala y altura de empacar.py
+    F=[]
+    for st in RIM:
+        for i in range(LEN[st]):
+            pose(st,i/LEN[st]); a,b=px(0,0,HL+1),px(0,0,-HL); d=a-b; c,l,r=px(0,-.92,FZ),px(-EX,surf(EX,FZ),FZ),px(EX,surf(EX,FZ),FZ); e=r-l
+            F.append([a[0],a[1],math.degrees(math.atan2(d[0],-d[1])),c[0],c[1],math.degrees(math.atan2(e[1],e[0]))])
+    with open(os.path.join(OUT,'puntos.h'),'w') as f: f.write('/* Lo genera capsula.py: por cuadro, cabeza x, y, giro y cara x, y, giro, en decimos. */\n#pragma once\n#include <stdint.h>\nstatic const int16_t PUNTOS[%d][6] = {\n'%len(F)+'\n'.join('{'+','.join(str(round(v*10)) for v in q)+'},' for q in F)+'\n};\n')
+    sys.exit()
 for st in (ONLY or RIM):
     fr_=[.2 if st=='happy' else .3] if MODE=='stills' else [i/LEN[st] for i in range(LEN[st])]
     for i,p in enumerate(fr_): pose(st,p); S.render.filepath=os.path.join(OUT,'%s_%03d.png'%(st,i)); bpy.ops.render.render(write_still=True)

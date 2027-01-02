@@ -12,6 +12,8 @@ bool mov_agitada(void);                      /* true una vez por sacudida */
 bool mov_sacudiendo(void);                   /* true mientras la siguen agitando */
 bool mov_boca_abajo(void);
 bool mov_calmada(void);                      /* sin golpes ni pasos en el ultimo segundo */
+float mov_fuerza(void);                      /* que tanto se mueve ahora, en g; quieta en la mano queda por debajo de 0,1 */
+int mov_pasos(void);                         /* pasos dados desde la ultima vez que se pregunto */
 void mov_mirar(float *x, float *y);          /* hacia donde se inclino: -1 a 1, y crece hacia abajo */
 void mov_centrar(void);                      /* la posicion de ahora pasa a ser "derecha" */
 void mov_olvidar(void);                      /* lo que venia pasando ya no cuenta para levantarla */
