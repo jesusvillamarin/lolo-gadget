@@ -1,5 +1,11 @@
 # Versiones
 
+## v1.1 (2027-01-02)
+- Dibujos de papá: se hacen en el celular y aparecen en Lolo trazo a trazo.
+- Papá puede regalar un sticker o un disfraz.
+- Ajustes a distancia: volumen, brillo, voz, respuestas, micrófono, dormir, botón y modo mascota.
+- El estado que recibe el panel incluye los ajustes, los stickers y los disfraces.
+
 ## v1.0.1 (2027-01-01)
 - Un mensaje de papá despierta a Lolo y suena, también fuera del modo mascota. De noche o boca abajo espera en silencio.
 

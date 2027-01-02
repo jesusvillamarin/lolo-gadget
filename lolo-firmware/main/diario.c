@@ -17,11 +17,12 @@ static const char *TAG = "diario";
 #define SIN_HORA 240                         /* sin saber la fecha, el limite se renueva tras cuatro horas encendida */
 static const uint16_t CRECE[] = { 40, 200, 600 };
 static const int8_t DESBLOQUEA[STICKERS_N / 2] = { 2, 7, 0, 5, 3, 6 };      /* uno cada dos stickers; 1 y 4 vienen de regalo */
-diario_t DI = { .ver = 1, .cabeza = -1, .cara = -1, .noche = { -1, -1 }, .r = { { -1, 6, { 10, 3, 4, 0, 8, 9 } }, { -1, 6, { 5, 1, 2, 0, 6, 7 } } } };
+diario_t DI = { .ver = 2, .cabeza = -1, .cara = -1, .noche = { -1, -1 }, .r = { { -1, 6, { 10, 3, 4, 0, 8, 9 } }, { -1, 6, { 5, 1, 2, 0, 6, 7 } } } };
 static bool s_cambio, s_novedad;
 static int s_crecio = -1, s_disfraz = -1;
 
 static void cambio(bool novedad) { s_cambio = true; s_novedad |= novedad; }
+void diario_avisar(void) { s_novedad = true; }
 static bool reloj(struct tm *h) { time_t s = time(NULL); localtime_r(&s, h); return s > 1700000000; }
 int diario_minuto(void) { struct tm h; return reloj(&h) ? h.tm_hour * 60 + h.tm_min : -1; }
 static int32_t hoy(void) { struct tm h; return reloj(&h) ? (h.tm_year + 1900) * 10000 + (h.tm_mon + 1) * 100 + h.tm_mday : 0; }
@@ -29,7 +30,7 @@ void diario_cargar(void)
 {
     nvs_handle_t h; diario_t g = DI; size_t n = sizeof g;
     if (nvs_open("mascota", NVS_READONLY, &h) != ESP_OK) return;
-    if (nvs_get_blob(h, "diario", &g, &n) == ESP_OK && n && g.ver == DI.ver) DI = g;
+    if (nvs_get_blob(h, "diario", &g, &n) == ESP_OK && n && (g.ver == 1 || g.ver == DI.ver)) { if (g.ver == 1) { g.ver = DI.ver; g.regalados = 0; } DI = g; }      /* en la 1 ese byte era relleno */
     nvs_close(h);
 }
 void diario_guardar(void)
@@ -81,22 +82,32 @@ void diario_cuidar(int p)
 }
 int diario_crecio(void) { int e = s_crecio; s_crecio = -1; return e; }
 int diario_cuantos(void) { return __builtin_popcount(DI.stickers); }
+static void ganar(int i)
+{
+    DI.stickers |= 1 << i;
+    int n = diario_cuantos(), d = n % 2 ? -1 : DESBLOQUEA[n / 2 - 1];
+    if (d >= 0 && !(DI.regalados >> d & 1)) s_disfraz = d;
+    cambio(true); diario_guardar();
+}
+bool diario_regalo(bool disfraz, int n)
+{
+    if (n < 0 || n >= (disfraz ? DISFRACES_N : STICKERS_N) || (disfraz ? diario_tiene(n) : DI.stickers >> n & 1)) return false;
+    if (disfraz) { DI.regalados |= 1 << n; cambio(true); diario_guardar(); } else ganar(n);
+    return true;
+}
 int diario_sticker(void)
 {
     int faltan = STICKERS_N - diario_cuantos();
     if (DI.premios >= 2 || !faltan) return -1;
     int k = esp_random() % faltan, i = 0;
     for (;; i++) if (!(DI.stickers >> i & 1) && !k--) break;
-    DI.stickers |= 1 << i; DI.premios++;
-    int n = diario_cuantos();
-    if (n % 2 == 0) s_disfraz = DESBLOQUEA[n / 2 - 1];
-    cambio(true); diario_guardar();
+    DI.premios++; ganar(i);
     return i;
 }
 int diario_disfraz(void) { int d = s_disfraz; s_disfraz = -1; return d; }
 bool diario_tiene(int d)
 {
-    if (d == 1 || d == 4) return true;
+    if (d == 1 || d == 4 || DI.regalados >> d & 1) return true;
     for (int i = 0, n = diario_cuantos() / 2; i < n; i++) if (DESBLOQUEA[i] == d) return true;
     return false;
 }
@@ -149,9 +160,12 @@ void diario_plan(const char *json)
 bool diario_novedad(void) { bool n = s_novedad; s_novedad = false; return n; }
 void diario_contar(char *o, size_t n, bool juguete)
 {
-    int v[3]; char dia[16] = "";
+    int v[3], dis = 0; char dia[16] = "";
+    for (int i = 0; i < DISFRACES_N; i++) dis |= diario_tiene(i) << i;
     mascota_valores(v);
     if (DI.dia) snprintf(dia, sizeof dia, "%04d-%02d-%02d", (int)(DI.dia / 10000) % 10000, (int)(DI.dia / 100 % 100), (int)(DI.dia % 100));
-    snprintf(o, n, "{\"t\":\"estado\",\"juguete\":%d,\"bat\":%d,\"carga\":%d,\"dia\":\"%s\",\"min\":%d,\"tope\":%d,\"pasos\":%d,\"etapa\":%d,\"cuidado\":%lu,\"comida\":%d,\"animo\":%d,\"sueno\":%d,\"rut\":[%d,%d],\"stickers\":%d}",
-             juguete, lolo_bateria(), lolo_cargando(), dia, DI.seg / 60, !diario_falta(), DI.pasos, DI.etapa, (unsigned long)DI.cuidado, v[0], v[1], v[2], !!DI.rut[0], !!DI.rut[1], diario_cuantos());
+    snprintf(o, n, "{\"t\":\"estado\",\"juguete\":%d,\"bat\":%d,\"carga\":%d,\"dia\":\"%s\",\"min\":%d,\"tope\":%d,\"pasos\":%d,\"etapa\":%d,\"cuidado\":%lu,\"comida\":%d,\"animo\":%d,\"sueno\":%d,\"rut\":[%d,%d],\"stickers\":%d,"
+                   "\"vol\":%d,\"bri\":%d,\"voz\":%d,\"largo\":%d,\"mic\":%d,\"dormir\":%d,\"boton\":%d,\"stk\":%d,\"dis\":%d}",
+             juguete, lolo_bateria(), lolo_cargando(), dia, DI.seg / 60, !diario_falta(), DI.pasos, DI.etapa, (unsigned long)DI.cuidado, v[0], v[1], v[2], !!DI.rut[0], !!DI.rut[1], diario_cuantos(),
+             AJ.vol, AJ.brillo, AJ.voz, AJ.largo, AJ.mic, AJ.dormir, AJ.boton, DI.stickers, dis);
 }

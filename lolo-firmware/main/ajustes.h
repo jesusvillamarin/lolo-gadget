@@ -1,7 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-#define VERSION "1.0.1"              /* la misma de la etiqueta en git */
+#define VERSION "1.1"              /* la misma de la etiqueta en git */
 /* Preferencias de Lolo. Se guardan solas en la memoria de la placa. */
 typedef struct { uint8_t ver, vol, brillo, voz, largo, mic, dormir, boton, juguete; } ajustes_t;      /* los campos nuevos van al final: asi se conserva lo guardado */
 extern ajustes_t AJ;

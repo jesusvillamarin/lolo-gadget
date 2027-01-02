@@ -5,6 +5,12 @@ static int camina(float hz, float fuerza, int lee, int seg, float ruido)
     for (int i = 0; i < seg * 1000; i += lee) { sim_ms += lee; float w = 6.2832f * hz * sim_ms / 1000, r = ruido * ((int)(esp_random() % 200) - 100) / 100.f; mov_dato(sim_ms, r, .2f + r, .98f + fuerza * (sinf(w) + .35f * sinf(2 * w + 1)) + r); }
     return mov_pasos();
 }
+static float cx(float k) { return 116 + 80 * cosf(k * 6.3f); }
+static float cy(float k) { return 116 + 80 * sinf(k * 6.3f); }
+static float bx(float k) { return 76 + 80 * k; }
+static float by(float k) { return 140 + 30 * sinf(k * 3.14f); }
+static float ox(float k) { return 88 + 4 * k; }
+static float oy(float k) { return 92; }
 static void guion(void)
 {
     char b[200];
@@ -67,8 +73,20 @@ static void guion(void)
     DI.limite = 15; DI.seg = 900; DI.extra = DI.perdon = 0; s_golpe = 0; espera(400); toca(94, 128); espera(900); toca(233, 380); espera(1700); toca(396, 233); espera(400); revisa(!mascota_atras(), "en la fiesta de la rutina no abre otro juego"); espera(9000); revisa(!mascota_juega(), "y vuelve a descansar");
     /* sin hora, el limite no dura para siempre */
     sim_hora = 0; for (int i = 0; i < 241; i++) { sim_ms += 60000; diario_rato(sim_ms, false); } revisa(!diario_descanso(), "sin saber la fecha, se renueva tras cuatro horas"); sim_hora = 1799179200 - sim_ms / 1000; espera(200);
-    char j[400]; diario_contar(j, sizeof j, true); puts(j);
+    /* dibujo de papa */
+    DI.limite = 0; espera(3000); s_ndib = 0; trazo(3, 5, 200, cx, cy); trazo(1, 3, 60, bx, by); trazo(5, 9, 2, ox, oy); s_carta = CARTA_NUEVA;
+    espera(1800); foto("50_sobre_dibujo"); toca(372, 128); espera(1300); foto("51_dibujando"); revisa(s_carta == CARTA_NUEVA, "a medio dibujar aun no cuenta como visto"); espera(4000); foto("52_dibujo"); revisa(s_vista == 7, "visto al terminar");
+    revisa(!mascota_juega(), "ver el dibujo no gasta tiempo de juego"); toca(233, 233); espera(300); foto("53_luego"); espera(3000); revisa(!mascota_ocupada(), "y vuelve a lo suyo");
+    s_dib[s_ndib - 7] = 255; s_carta = CARTA_NUEVA; toca(372, 128); espera(9000); revisa(s_carta == CARTA_OIDA, "un trazo cortado no la daña"); toca(233, 233); espera(3000);
+    s_ndib = 3; s_carta = CARTA_NUEVA; toca(372, 128); espera(400); revisa(!mascota_ocupada(), "un dibujo vacio se cierra solo"); s_ndib = 0; s_carta = CARTA_OIDA;
+    /* regalos */
+    { int st = DI.stickers, k = 0; while (st >> k & 1) k++;
+      espera(3000); mascota_regalo(false, k); espera(1200); foto("54_regalo"); revisa(DI.stickers == (st | 1 << k), "llego el sticker de regalo"); espera(9000);
+      for (k = 0; k < 8 && diario_tiene(k); k++) {} 
+      if (k < 8) { mascota_regalo(true, k); revisa(diario_tiene(k), "y el disfraz"); espera(1200); foto("55_regalo_disfraz"); espera(9000); }
+      st = DI.stickers; mascota_regalo(false, 12); mascota_regalo(true, -1); mascota_regalo(true, 1); espera(600); revisa(DI.stickers == st && !mascota_ocupada(), "lo que no existe o ya tenia no hace nada"); }
+    char j[480]; diario_contar(j, sizeof j, true); puts(j); revisa(strlen(j) < 440, "el estado cabe");
     /* dedos al azar durante una hora, sin limite */
-    DI.limite = 0; for (int i = 0; i < 9000; i++) { int x = esp_random() % LADO, y = esp_random() % LADO; pasa(40 + esp_random() % 300, true, x, y); espera(esp_random() % 500); if (i % 50 == 0) mascota_agitada(); if (i % 70 == 0) { mascota_hablar(true); espera(500); mascota_hablar(false); } if (i % 90 == 0) s_carta = CARTA_NUEVA; if (i % 400 == 0) mascota_atras(); }
+    DI.limite = 0; for (int i = 0; i < 9000; i++) { int x = esp_random() % LADO, y = esp_random() % LADO; pasa(40 + esp_random() % 300, true, x, y); espera(esp_random() % 500); if (i % 50 == 0) mascota_agitada(); if (i % 70 == 0) { mascota_hablar(true); espera(500); mascota_hablar(false); } if (i % 90 == 0) { s_carta = CARTA_NUEVA; s_ndib = i % 180 ? 0 : 440; } if (i % 400 == 0) mascota_atras(); }
     revisa(true, "una hora de dedos al azar sin errores de memoria");
 }

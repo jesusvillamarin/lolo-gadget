@@ -47,7 +47,10 @@ void lienzo_icono(int cx, int cy, const icono_t *ic, int pct, int alfa);
 void lienzo_barra(int x, int y, int w, int h, uint32_t rgb);
 /* Anillo del borde: el tramo entero en color fondo y encima los primeros 'ancho' grados en rgb. */
 void lienzo_anillo(int inicio, int ancho, uint32_t rgb, int total, uint32_t fondo);
+/* Un tramo de linea gruesa con puntas redondas. */
+void lienzo_trazo(int x0, int y0, int x1, int y1, int r, uint32_t rgb);
 void lienzo_enviar(void);
+void lienzo_enviar_parte(int x, int y, int w, int h);      /* solo ese rectangulo; se recorta a la pantalla */
 void lienzo_volcar(const char *nombre);     /* para pruebas: imprime la pantalla a media resolucion */
 const fuente_t *fuente_titulo(void);
 const fuente_t *fuente_grande(void);

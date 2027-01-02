@@ -10,6 +10,6 @@ done
 j=$(brew --prefix jpeg-turbo 2>/dev/null || echo /usr)
 m="$raiz/main"
 cc -g -O1 -fsanitize=address,undefined -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-const-variable -Wno-deprecated-declarations -Dtime=sim_time -DRAIZ="\"$raiz\"" -I"$h" -I"$aqui" -I"$m" -I"$j/include" -I"$raiz/managed_components/espressif__cjson/cJSON" \
-    "$aqui/simulador.c" "$m/pantalla.c" "$m/mascota.c" "$m/juegos.c" "$m/cosas.c" "$m/diario.c" "$m/sonidos.c" "$m/movimiento.c" "$raiz/managed_components/espressif__cjson/cJSON/cJSON.c" \
+    "$aqui/simulador.c" "$m/pantalla.c" "$m/mascota.c" "$m/juegos.c" "$m/cosas.c" "$m/dibujo.c" "$m/diario.c" "$m/sonidos.c" "$m/movimiento.c" "$raiz/managed_components/espressif__cjson/cJSON/cJSON.c" \
     -L"$j/lib" -ljpeg -lm -o "$sale/simulador"
 cd "$sale" && ./simulador

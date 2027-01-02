@@ -55,6 +55,11 @@ bool voz_eco(void) { s_voz = VOZ_ESCUCHA; return true; }
 void voz_soltar(void) { s_voz = VOZ_HABLA; s_voz_fin = sim_ms + 1500; }
 void voz_melodia(const nota_t *n, int k) { for (int i = 0; i < k; i++) if (n[i].ms <= 0) { printf("FALLA: nota sin duracion\n"); exit(1); } }
 carta_t voz_carta(void) { return s_carta; }
+static uint8_t s_dib[12000]; static int s_ndib, s_vista;      /* un dibujo de mentira; 0 = la carta es de voz */
+bool voz_carta_dibujo(void) { return s_carta != CARTA_NO && s_ndib; }
+int voz_carta_copiar(uint8_t *d, int max, int *id) { if (!voz_carta_dibujo() || s_ndib > max) return 0; *id = 7; memcpy(d, s_dib, s_ndib); return s_ndib; }
+void voz_carta_vista(int id) { s_vista = id; s_carta = CARTA_OIDA; }
+static void trazo(int color, int grosor, int n, float (*x)(float), float (*y)(float)) { s_dib[s_ndib++] = color; s_dib[s_ndib++] = grosor; s_dib[s_ndib++] = n & 255; s_dib[s_ndib++] = n >> 8; for (int i = 0; i < n; i++) { float k = i / (n - 1.f); s_dib[s_ndib++] = x(k); s_dib[s_ndib++] = y(k); } }
 bool voz_carta_oir(void) { s_voz = VOZ_HABLA; s_voz_fin = sim_ms + 3000; s_carta = CARTA_OIDA; return true; }
 
 static int s_fallas;

@@ -46,7 +46,9 @@ static volatile bool s_hay_ws, s_grabando, s_soltado, s_completa, s_callar, s_oy
 static volatile int s_nivel, s_pico;
 static volatile float s_refuerzo;            /* dB que se suman por programa, encima del maximo del chip */
 static volatile bool s_tono, s_muestra, s_pide_muestra, s_olvido;
-static volatile int s_orden = -1, s_orden_v;
+static struct { int8_t a; int16_t v; } s_orden[8];      /* ajustes pedidos de lejos o hablando; los pone la red y los saca main.c */
+static volatile uint8_t s_orden_de, s_orden_a;
+static volatile int s_regalo, s_regalo_tipo, s_regalo_n, s_recibio;
 static volatile bool s_dormida, s_q_oreja, s_q_boca;      /* audio apagado para ahorrar bateria */
 static volatile bool s_callada, s_local;      /* s_local: el turno es un eco y no sale de la placa */
 static const nota_t PITIDO[] = { { 880, 120 } };
@@ -60,11 +62,11 @@ static char s_oido[256], s_error[64];
 
 /* Cartas de papa: una se oye y la otra va llegando. */
 #define CARTA_MAX 240000                     /* 30 segundos */
-static struct { uint8_t *d; int n, id; bool oida; } s_carta[2];
+static struct { uint8_t *d; int n, id; bool oida, dibujo; } s_carta[2];
 static volatile int s_lee, s_llega_n = -1, s_llega_de, s_llega_id;      /* s_lee: la que se puede oir; s_llega_n: -1 = no esta llegando ninguna */
-static volatile bool s_leyendo, s_lista, s_fuerte, s_cortada;
+static volatile bool s_leyendo, s_lista, s_fuerte, s_cortada, s_llega_dibujo;
 static volatile int s_visto, s_sonar = -1;
-static char s_informe[360], s_plan[400], s_codigo[12], s_url[96];
+static char s_informe[480], s_plan[400], s_codigo[12], s_url[96];
 
 static uint32_t ahora(void) { return esp_timer_get_time() / 1000; }
 voz_t voz_estado(void) { return s_estado; }
@@ -99,6 +101,14 @@ carta_t voz_carta(void)
     if (s_lista && !s_leyendo) { s_lee ^= 1; s_lista = false; }      /* la nueva reemplaza a la vieja cuando nadie la esta oyendo */
     return !s_carta[s_lee].n ? CARTA_NO : s_carta[s_lee].oida ? CARTA_OIDA : CARTA_NUEVA;
 }
+bool voz_carta_dibujo(void) { return voz_carta() != CARTA_NO && s_carta[s_lee].dibujo; }
+int voz_carta_copiar(uint8_t *d, int max, int *id)
+{
+    if (!voz_carta_dibujo() || s_carta[s_lee].n > max) return 0;
+    *id = s_carta[s_lee].id; memcpy(d, s_carta[s_lee].d, s_carta[s_lee].n);
+    return s_carta[s_lee].n;
+}
+void voz_carta_vista(int id) { for (int i = 0; i < 2; i++) if (s_carta[i].n && s_carta[i].id == id && !s_carta[i].oida) { s_carta[i].oida = true; s_visto = id; } }
 void voz_microfono(int n) { if (s_mic) esp_codec_dev_set_in_gain(s_mic, n == 0 ? 24 : n == 1 ? 30 : 36); }
 void voz_melodia(const nota_t *n, int k) { if (s_estado == VOZ_NADA && !s_dormida) { s_mel = n; s_mel_n = k; s_tono = true; } }
 void voz_tono(void) { voz_melodia(PITIDO, 1); }
@@ -117,7 +127,15 @@ bool voz_pedir(const char *j)
 bool voz_aviso(char *o, size_t n) { return sacar(s_aviso, o, n); }
 void voz_callada(bool si) { s_callada = si; }
 bool voz_olvido(void) { bool o = s_olvido; s_olvido = false; return o; }
-bool voz_orden(int *a, int *v) { if (s_orden < 0) return false; *a = s_orden; *v = s_orden_v; s_orden = -1; return true; }
+bool voz_orden(int *a, int *v)
+{
+    if (s_orden_de == s_orden_a) return false;
+    *a = s_orden[s_orden_de].a; *v = s_orden[s_orden_de].v; s_orden_de = (s_orden_de + 1) % 8;
+    return true;
+}
+static void ordenar(int a, int v) { int k = (s_orden_a + 1) % 8; if (k != s_orden_de) { s_orden[s_orden_a].a = a; s_orden[s_orden_a].v = v; s_orden_a = k; } }
+int voz_regalo(int *tipo, int *n) { int id = s_regalo; if (id) { *tipo = s_regalo_tipo; *n = s_regalo_n; s_regalo = 0; } return id; }
+void voz_recibio(int id) { s_recibio = id; }
 void voz_oido(char *o, size_t n) { xSemaphoreTake(s_llave, portMAX_DELAY); strlcpy(o, s_oido, n); xSemaphoreGive(s_llave); }
 static void fallar(const char *s)
 {
@@ -179,7 +197,7 @@ bool voz_escuchar(void) { return s_mic && red_estado() == RED_LISTA && grabar(fa
 bool voz_eco(void) { return s_mic && s_spk && grabar(true); }
 bool voz_carta_oir(void)
 {
-    if (!s_spk || voz_carta() == CARTA_NO) return false;
+    if (!s_spk || voz_carta() == CARTA_NO || s_carta[s_lee].dibujo) return false;
     grabar(true);
     s_grabando = false; s_estado = VOZ_PIENSA; s_leyendo = true; s_soltado = true;
     return true;
@@ -284,10 +302,11 @@ static void cartero(void *a)
     bool abierto = false, listo = false;
     for (;;) {
         if (s_hay_ws) {
-            static uint32_t saludo; char j[360];
+            static uint32_t saludo; static char j[sizeof s_informe];
             if (saludo != s_conexion) { uint32_t c = s_conexion; if (mandar("{\"t\":\"hola\",\"v\":\"" VERSION "\"}")) saludo = c; }
             if (s_pedido[0]) { mandar(s_pedido); s_pedido[0] = 0; }
             if (s_visto) { snprintf(j, sizeof j, "{\"t\":\"visto\",\"id\":%d}", s_visto); if (mandar(j)) s_visto = 0; }
+            if (s_recibio) { snprintf(j, sizeof j, "{\"t\":\"recibio\",\"id\":%d}", s_recibio); if (mandar(j)) s_recibio = 0; }
             if (s_informe[0] && sacar(s_informe, j, sizeof j)) mandar(j);
         }
         if (s_pide_muestra) { s_pide_muestra = false; char j[48]; snprintf(j, sizeof j, "{\"t\":\"muestra\",\"f\":\"adpcm\",\"voz\":%d}", AJ.voz); if (!mandar(j)) fallar("Sin conexión"); }
@@ -443,18 +462,24 @@ static void llego_texto(const char *d, int n)
     }
     else if (t && !strcmp(t, "mensaje")) {
         const cJSON *id = cJSON_GetObjectItem(j, "id"), *l = cJSON_GetObjectItem(j, "n");
+        const char *tipo = cJSON_GetStringValue(cJSON_GetObjectItem(j, "tipo"));
         bool sirve = cJSON_IsNumber(id) && cJSON_IsNumber(l) && l->valueint > 0 && l->valueint <= CARTA_MAX && s_carta[0].d;
         int k = s_lee, q = sirve ? id->valueint : 0;
         s_llega_n = -1;
         if (!sirve) {}                       /* al reconectarse el servidor la repite: la que ya esta aqui no se vuelve a guardar */
         else if (s_carta[k].n && s_carta[k].id == q) { if (s_carta[k].oida) s_visto = q; }
-        else if (!s_lista || s_carta[k ^ 1].id != q) { s_lista = false; s_llega_id = q; s_llega_de = l->valueint; s_llega_n = 0; }
+        else if (!s_lista || s_carta[k ^ 1].id != q) { s_lista = false; s_llega_id = q; s_llega_de = l->valueint; s_llega_dibujo = tipo && !strcmp(tipo, "dibujo"); s_llega_n = 0; }
     }
     else if (t && !strcmp(t, "mensaje_fin")) s_llega_n = -1;      /* si llego entera ya se guardo */
-    else if (t && !strcmp(t, "ajuste")) {
+    else if (t && (!strcmp(t, "ajuste") || !strcmp(t, "poner"))) {      /* hablando se cambian los cuatro primeros; desde el panel, todos */
         const cJSON *k = cJSON_GetObjectItem(j, "k"), *v = cJSON_GetObjectItem(j, "v");
-        static const struct { const char *n; int a; } K[] = { { "volumen", AJ_VOLUMEN }, { "brillo", AJ_BRILLO }, { "respuestas", AJ_LARGO }, { "voz", AJ_VOZ } };
-        for (int i = 0; i < 4; i++) if (cJSON_IsString(k) && cJSON_IsNumber(v) && !strcmp(k->valuestring, K[i].n)) { s_orden_v = v->valueint; s_orden = K[i].a; }
+        static const struct { const char *n; int a; } K[] = { { "volumen", AJ_VOLUMEN }, { "brillo", AJ_BRILLO }, { "respuestas", AJ_LARGO }, { "voz", AJ_VOZ }, { "microfono", AJ_MIC }, { "dormir", AJ_DORMIR }, { "boton", AJ_BOTON }, { "mascota", AJ_JUGUETE } };
+        for (int i = 0; i < (t[0] == 'p' ? 8 : 4); i++) if (cJSON_IsString(k) && cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint <= 100 && !strcmp(k->valuestring, K[i].n)) ordenar(K[i].a, v->valueint);
+    }
+    else if (t && !strcmp(t, "regalo")) {
+        const cJSON *id = cJSON_GetObjectItem(j, "id"), *k = cJSON_GetObjectItem(j, "n");
+        const char *tipo = cJSON_GetStringValue(cJSON_GetObjectItem(j, "tipo"));
+        if (cJSON_IsNumber(id) && cJSON_IsNumber(k) && tipo) { s_regalo_tipo = !strcmp(tipo, "disfraz"); s_regalo_n = k->valueint; s_regalo = id->valueint; }
     }
     else if (t && s_estado != VOZ_ESCUCHA && !s_local) {
         if (!strcmp(t, "oido") && x) { s_dec = (adpcm_t){0}; s_oyo = true; ESP_LOGI(TAG, "entendido %lu ms tras soltar", (unsigned long)(ahora() - s_desde)); xSemaphoreTake(s_llave, portMAX_DELAY); strlcpy(s_oido, x, sizeof s_oido); xSemaphoreGive(s_llave); }
@@ -478,7 +503,7 @@ static void evento(void *a, esp_event_base_t b, int32_t id, void *p)
             int k = s_lee ^ 1, n = s_llega_n + d->data_len;
             if (n <= s_llega_de) { memcpy(s_carta[k].d + s_llega_n, d->data_ptr, d->data_len); s_llega_n = n; }
             else s_llega_n = -1;
-            if (n == s_llega_de) { s_carta[k].n = n; s_carta[k].id = s_llega_id; s_carta[k].oida = false; s_lista = true; s_llega_n = -1; ESP_LOGI(TAG, "carta de papa: %.1f s", n / (HZ / 2.f)); }
+            if (n == s_llega_de) { s_carta[k].n = n; s_carta[k].id = s_llega_id; s_carta[k].oida = false; s_carta[k].dibujo = s_llega_dibujo; s_lista = true; s_llega_n = -1; ESP_LOGI(TAG, "%s de papa: %d bytes", s_llega_dibujo ? "dibujo" : "carta", n); }
         }
         else if ((d->op_code == 2 || d->op_code == 0) && s_oyo && (s_estado == VOZ_PIENSA || s_estado == VOZ_HABLA)) {
             static int16_t m[512];

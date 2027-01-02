@@ -32,7 +32,7 @@ En Ajustes > Modo mascota. La primera vez se crea un PIN de 4 números.
 | Tocar la manzana o la luna | Come o duerme |
 | Tocar la pelota | Burbujas, estatuas o respirar |
 | Tocar la mochila | Rutina, disfraces o álbum de stickers |
-| Tocar el sobre | Reproduce un mensaje de papá |
+| Tocar el sobre | Reproduce un mensaje de papá, o muestra un dibujo suyo trazo a trazo |
 | Acariciarlo o tocarlo | Mimos y risas |
 | Mantener el botón de arriba y hablar | Repite lo que oye, sin enviarlo a ninguna parte |
 | Agitarlo | Se marea |

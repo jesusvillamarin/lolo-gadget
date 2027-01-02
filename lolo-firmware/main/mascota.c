@@ -38,7 +38,7 @@ static int s_lleno[C_TOTAL], s_bocado;
 static struct { int x, y; uint32_t t; } s_co[6];    /* corazones */
 static const escena_t *s_escena;
 static const escena_t *s_menu[3];
-static struct { const icono_t *ic; } s_premio[3];    /* por mostrar, del primero al ultimo; NULL = le crecio la planta */
+static struct { const icono_t *ic; } s_premio[6];    /* por mostrar, del primero al ultimo; NULL = le crecio la planta */
 static int s_npremios;
 
 /* ------------------------------------------------------------- cuidados */
@@ -162,11 +162,19 @@ static void sticker(void)
     if (k >= 0) premiar(STICKERS[k]);
     if ((d = diario_disfraz()) >= 0) premiar(DISFRACES[d]);
 }
+void mascota_regalo(bool disfraz, int n)
+{
+    if (!diario_regalo(disfraz, n)) return;
+    premiar(disfraz ? DISFRACES[n] : STICKERS[n]);
+    int d = diario_disfraz();
+    if (d >= 0) premiar(DISFRACES[d]);
+}
 /* Lo que se gano queda en la cola; X_NADA la va mostrando. */
 static void gano(uint32_t t)
 {
     const escena_t *e = s_escena;
     if (e == &RESPIRAR) { sumar(C_ANIMO, 15); diario_cuidar(3); empezar(X_MIMO, t); s_mimo = t + 1500; corazon(t, CENTRO, 190); suena(S_RICO); return; }
+    if (e == &DIBUJO) { empezar(X_MIMO, t); s_mimo = t + 800; corazon(t, CENTRO, 190); return; }
     empezar(X_GANA, t); suena(S_FIESTA);
     if (e == &RUTINA) {
         sumar(C_ANIMO, 20); diario_cuidar(8);
@@ -189,7 +197,7 @@ void mascota_abrir(uint32_t t)
 }
 bool mascota_llama(void) { return diario_toca() >= 0; }
 bool mascota_ocupada(void) { return s_x != X_NADA && s_x != X_DESCANSA && !(s_x == X_ESCENA && s_escena == &RUTINA); }
-bool mascota_juega(void) { return s_x != X_DESCANSA && s_x != X_CARTA && !(s_x == X_ESCENA && s_escena == &RUTINA); }
+bool mascota_juega(void) { return s_x != X_DESCANSA && s_x != X_CARTA && !(s_x == X_ESCENA && (s_escena == &RUTINA || s_escena == &DIBUJO)); }
 bool mascota_atras(void) { if (!tapa(s_x)) return false; if (s_escena == &RUTINA) rutina_dejar(); else if (s_escena == &DISFRAZ) diario_guardar(); empezar(X_NADA, esp_timer_get_time() / 1000); suena(S_CALLA); return true; }
 void mascota_callar(void) { if (s_x == X_OYE || s_x == X_REPITE || s_x == X_CARTA) { voz_cancelar(); s_x = X_NADA; } }
 void mascota_hablar(bool si)
@@ -208,6 +216,7 @@ static void tocar(int i, uint32_t t)
     else if (i == C_ANIMO) menu(t, false);
     else if (i == C_SUENO) { empezar(X_SIESTA, t); suena(S_CUNA); diario_cuidar(2); }
     else if (i == B_MOCHILA) { if (s_x == X_DESCANSA) entrar(&RUTINA, t); else menu(t, true); }
+    else if (voz_carta_dibujo()) entrar(&DIBUJO, t);
     else if (voz_carta() != CARTA_NO && voz_carta_oir()) empezar(X_CARTA, t);
 }
 static void dedo(uint32_t t, bool toca, int x, int y)

@@ -422,6 +422,29 @@ void lienzo_anillo(int inicio, int ancho, uint32_t rgb, int total, uint32_t fond
         else if (a < at) s_fb[p->y * LADO + p->x] = color(fondo, p->alfa);
     }
 }
+void lienzo_trazo(int x0, int y0, int x1, int y1, int r, uint32_t rgb)
+{
+    uint16_t c = color(rgb, 255);
+    int a = (x0 < x1 ? x0 : x1) - r - 1, b = (x0 > x1 ? x0 : x1) + r + 1, d = (y0 < y1 ? y0 : y1) - r - 1, e = (y0 > y1 ? y0 : y1) + r + 1;
+    float vx = x1 - x0, vy = y1 - y0, l = vx * vx + vy * vy;
+    for (int y = d < 0 ? 0 : d; y <= e && y < LADO; y++) for (int x = a < 0 ? 0 : a; x <= b && x < LADO; x++) {
+        float px = x - x0, py = y - y0, k = l > 0 ? (px * vx + py * vy) / l : 0;
+        k = k < 0 ? 0 : k > 1 ? 1 : k; px -= k * vx; py -= k * vy;
+        float borde = r + .5f - sqrtf(px * px + py * py);
+        uint16_t *p = &s_fb[y * LADO + x];
+        if (borde >= 1) *p = c;
+        else if (borde > 0) {                /* mezcla con lo que ya habia */
+            uint16_t q = __builtin_bswap16(*p); int al = borde * 255;
+            *p = mezcla(rgb, (q >> 11) << 19 | (q >> 5 & 63) << 10 | (q & 31) << 3, al);
+        }
+    }
+}
+void lienzo_enviar_parte(int x, int y, int w, int h)
+{
+    int b = x + w, e = y + h;
+    x = x < 0 ? 0 : x & ~1; y = y < 0 ? 0 : y & ~1; b = b > LADO ? LADO : (b + 1) & ~1; e = e > LADO ? LADO : (e + 1) & ~1;
+    if (b > x && e > y) enviar_fb(x, y, b - x, e - y);
+}
 void lienzo_enviar(void)
 {
     sincronizar();

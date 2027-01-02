@@ -14,6 +14,7 @@ typedef struct {
     uint16_t limite, extra; int32_t extra_dia; int16_t noche[2];
     rutina_t r[2];
     uint16_t espera;                         /* minutos encendida desde que se acabo el tiempo, sin saber la fecha. Los campos nuevos van al final */
+    uint8_t regalados;                       /* disfraces que regalo papa, un bit cada uno */
 } diario_t;
 extern diario_t DI;
 void diario_cargar(void);
@@ -29,6 +30,8 @@ int diario_crecio(void);                     /* la etapa nueva, una vez; -1 si n
 int diario_sticker(void);                    /* gana uno al azar, hasta dos al dia; -1 si no toca */
 int diario_disfraz(void);                    /* el disfraz que se acaba de desbloquear, una vez; -1 si no */
 bool diario_tiene(int disfraz);
+bool diario_regalo(bool disfraz, int n);     /* papa se lo regala; false si ya lo tenia o no existe */
+void diario_avisar(void);                    /* que el estado salga ya */
 int diario_cuantos(void);                    /* stickers que tiene */
 bool diario_pasos(int n);                    /* suma pasos; true cada vez que completa cien */
 int diario_toca(void);                       /* la rutina cuya hora llego hace menos de una hora y aun no se ha mostrado; -1 si ninguna */

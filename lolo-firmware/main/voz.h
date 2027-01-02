@@ -27,6 +27,12 @@ bool voz_pedir(const char *json);            /* orden suelta al servidor; false 
 typedef enum { CARTA_NO, CARTA_OIDA, CARTA_NUEVA } carta_t;
 carta_t voz_carta(void);
 bool voz_carta_oir(void);                    /* la reproduce; al terminar entera avisa al servidor */
+/* Un dibujo llega por la misma cola: se copia, y al terminar de mostrarlo se avisa. */
+bool voz_carta_dibujo(void);
+int voz_carta_copiar(uint8_t *d, int max, int *id);      /* bytes, o 0 si no es un dibujo */
+void voz_carta_vista(int id);
+int voz_regalo(int *tipo, int *n);           /* el numero del regalo que llego, una vez, o 0; tipo 0 sticker, 1 disfraz */
+void voz_recibio(int id);                    /* ya quedo guardado: el servidor manda el siguiente */
 uint32_t voz_conexion(void);                 /* cambia cada vez que se conecta */
 bool voz_informar(const char *json);         /* el estado; reemplaza al que aun no salio */
 bool voz_plan(char *o, size_t n);            /* el plan de papa, una vez, cuando llega */

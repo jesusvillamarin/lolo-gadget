@@ -21,6 +21,7 @@
 #include "ajustes.h"
 #include "candado.h"
 #include "diario.h"
+#include "escenas.h"
 #include "foto.h"
 #include "mascota.h"
 #include "movimiento.h"
@@ -43,7 +44,7 @@ static const char *TAG = "lolo";
 #define CALLADA_ENVIA 5000              /* boton de un toque: si hablo y se callo, se envia sola */
 #define CALLADA_CIERRA 8000             /* y si nadie hablo (se presiono sin querer), deja de escuchar */
 #define QUIETA_A_LOS (15 * 1000)        /* con bateria, baja el brillo y el ritmo */
-typedef enum { M_REPOSO, M_ESCUCHA, M_PIENSA, M_HABLA, M_FELIZ, M_DUERME, M_RED, M_AJUSTES, M_ENLACE, M_MAREO, M_NOTA, M_MASCOTA, M_CLAVE, M_PANEL, M_FOTO, M_SUENA } modo_t;
+typedef enum { M_REPOSO, M_ESCUCHA, M_PIENSA, M_HABLA, M_FELIZ, M_DUERME, M_RED, M_AJUSTES, M_ENLACE, M_MAREO, M_NOTA, M_MASCOTA, M_CLAVE, M_PANEL, M_FOTO, M_SUENA, M_DIBUJO } modo_t;
 
 static modo_t s_modo;
 static uint32_t s_desde, s_uso, s_aviso_hasta, s_vol_hasta;
@@ -148,8 +149,8 @@ static void ahorrar(bool ya)
     dormia = hondo;
     antes = s_ahorro; usb0 = s_usb;
 }
-static bool propia(modo_t m) { return m == M_MASCOTA || m == M_CLAVE || m == M_RED || m == M_AJUSTES || m == M_ENLACE || m == M_PANEL || m == M_FOTO || m == M_SUENA; }      /* dibuja la pantalla a su manera */
-static bool tarea(modo_t m) { return m == M_PANEL || m == M_FOTO || m == M_SUENA; }      /* papa esta en algo: los avisos esperan */
+static bool tarea(modo_t m) { return m == M_PANEL || m == M_FOTO || m == M_SUENA || m == M_DIBUJO; }      /* papa esta en algo: los avisos esperan */
+static bool propia(modo_t m) { return m == M_MASCOTA || m == M_CLAVE || m == M_RED || m == M_AJUSTES || m == M_ENLACE || tarea(m); }      /* dibuja la pantalla a su manera */
 static void callar(void) { voz_callada(s_abajo || AJ.juguete || tarea(s_modo)); }
 static void poner(modo_t m)
 {
@@ -171,12 +172,12 @@ static void avisar(const char *s) { strlcpy(s_aviso, s, sizeof s_aviso); s_aviso
 static void fin_voz(void) { char e[48]; if (voz_error(e, sizeof e)) avisar(e); poner(M_REPOSO); }
 /* Como juguete no suena tan fuerte, y los avisos llegan callados y esperan a que salga. */
 static void sonido(void) { callar(); voz_volumen(AJ.vol); }
-static void ser_mascota(bool si)
+static void ser_mascota(bool si, bool lejos)      /* lejos: lo pidieron desde el panel; no regala tiempo ni la despierta */
 {
-    voz_cancelar();
+    if (!lejos || s_modo != M_DUERME) voz_cancelar();
     ajustes_poner(AJ_JUGUETE, si); sonido();
-    if (si) diario_perdonar(); else mascota_guardar();
-    poner(M_REPOSO);
+    if (!si) mascota_guardar(); else if (!lejos) diario_perdonar();
+    if (!lejos || s_modo != M_DUERME) poner(M_REPOSO);
 }
 static void pedir_pin(pide_t para) { s_clave = para; candado_abrir(ahora(), para != PIDE_NADA); poner(M_CLAVE); }
 static bool despertar(void)
@@ -285,7 +286,7 @@ static void botones(uint32_t t)
     if (nd != d && t - d0 > 30) {
         uint32_t duro = t - d0; d = nd; d0 = t;
         if (!d && doble) {}
-        else if (!d && duro < 1500 && (s_modo == M_CLAVE || s_modo == M_PANEL || s_modo == M_FOTO || s_modo == M_SUENA)) poner(M_REPOSO);
+        else if (!d && duro < 1500 && (s_modo == M_CLAVE || tarea(s_modo))) poner(M_REPOSO);
         else if (!d && duro < 1500 && AJ.juguete) { if (!despertar() && !mascota_atras()) poner(M_DUERME); }
         else if (!d && duro < 1500 && s_modo == M_AJUSTES) poner(M_REPOSO);
         else if (!d && duro < 1500 && s_modo == M_RED) red_salir();
@@ -294,7 +295,7 @@ static void botones(uint32_t t)
     }
     if (h && d && AJ.juguete) {                            /* los dos a la vez: salida del modo mascota */
         doble = true;
-        if (s_modo != M_CLAVE && t - h0 > 1500 && t - d0 > 1500) { despertar(); if (candado_hay()) pedir_pin(PIDE_NADA); else ser_mascota(false); }
+        if (s_modo != M_CLAVE && t - h0 > 1500 && t - d0 > 1500) { despertar(); if (candado_hay()) pedir_pin(PIDE_NADA); else ser_mascota(false, false); }
     } else if (!d) doble = false;
     if (d && !doble && t - d0 > 2000) { mascota_guardar(); lolo_apagar(); }
     if (h || d) { s_uso = t; s_por_mover = false; }
@@ -322,7 +323,7 @@ static void tacto(uint32_t t)
 {
     static bool toca, comido; static int x0, y0, v0, eje; static uint32_t t0;
     int x, y; bool n = dedo(t, &x, &y);
-    if (s_modo == M_AJUSTES || s_modo == M_MASCOTA || s_modo == M_CLAVE) {
+    if (s_modo == M_AJUSTES || s_modo == M_MASCOTA || s_modo == M_CLAVE || s_modo == M_DIBUJO) {
         static bool suelta;                  /* el gesto que abrio el panel no cuenta dentro de el */
         if (toca) suelta = true;
         toca = false;
@@ -336,17 +337,23 @@ static void tacto(uint32_t t)
             return;
         }
         s_uso = t;
+        if (s_modo == M_DIBUJO) {
+            static bool antes; dedo_t d = { t, n, n && !antes, x, y };
+            antes = n;
+            if (DIBUJO.rato(&d) != E_SIGUE) { suelta = n; poner(M_REPOSO); }
+            return;
+        }
         if (s_modo == M_CLAVE) {
             int r = candado_rato(t, n, x, y);
             if (r) suelta = n;
             if (r > 0 && s_clave == PIDE_PIN) { poner(M_REPOSO); avisar("PIN guardado"); }
-            else if (r > 0) ser_mascota(s_clave == PIDE_MASCOTA);
+            else if (r > 0) ser_mascota(s_clave == PIDE_MASCOTA, false);
             else if (r < 0) poner(M_REPOSO);
             return;
         }
         if (!panel_rato(t, n, x, y)) poner(M_REPOSO);
         pide_t q = s_modo == M_AJUSTES ? panel_pide() : PIDE_NADA;
-        if (q == PIDE_MASCOTA && candado_hay()) { suelta = true; ser_mascota(true); }
+        if (q == PIDE_MASCOTA && candado_hay()) { suelta = true; ser_mascota(true, false); }
         else if (q == PIDE_PANEL) poner(M_PANEL);
         else if (q == PIDE_FOTO) poner(M_FOTO);
         else if (q != PIDE_NADA) pedir_pin(q);
@@ -370,7 +377,10 @@ static void tacto(uint32_t t)
         else if (eje == 1 && abs(dx) > 60 && (s_modo == M_REPOSO || s_modo == M_FELIZ)) { poner(M_AJUSTES); panel_abrir(t); }
     } else if (toca) {
         toca = roce = false;
-        if (!eje && !comido && t - t0 < 700 && s_modo == M_REPOSO) poner(voz_carta() == CARTA_NUEVA && voz_carta_oir() ? M_PIENSA : M_FELIZ);
+        if (!eje && !comido && t - t0 < 700 && s_modo == M_REPOSO) {
+            if (voz_carta() == CARTA_NUEVA && voz_carta_dibujo()) { poner(M_DIBUJO); DIBUJO.abrir(t); }
+            else poner(voz_carta() == CARTA_NUEVA && voz_carta_oir() ? M_PIENSA : M_FELIZ);
+        }
         else if (!eje && !comido && t - t0 < 700 && s_modo == M_NOTA) siguiente_nota();
         else if (!eje && !comido && t - t0 < 700 && s_modo == M_ENLACE && y0 > 380 && red_pagina() == 1) red_agregar();
         else if (!eje && !comido && s_modo == M_FOTO) disparar(t);
@@ -440,7 +450,7 @@ static void pintar_suena(uint32_t t)
 /* Lo que va y viene del panel de papa. */
 static void papa(uint32_t t)
 {
-    static uint32_t ult, conexion; static char b[400];
+    static uint32_t ult, conexion; static char b[480]; static ajustes_t aj;
     if (voz_plan(b, sizeof b)) diario_plan(b);
     int v = voz_sonar();
     if (v >= 0 && s_modo != M_RED) sonar(v);
@@ -453,10 +463,22 @@ static void papa(uint32_t t)
     }
     habia = carta;
     if (s_correo && (int32_t)(t - s_correo) >= 0) { s_correo = 0; if (s_modo == M_REPOSO) suena(S_CORREO); }      /* la mascota lo anuncia sola */
+    /* un regalo de papa: se guarda ya, y ella lo ve cuando pueda */
+    int tipo, n, id = voz_regalo(&tipo, &n);
+    if (id) {
+        mascota_regalo(tipo, n); voz_recibio(id);
+        if (AJ.juguete && s_modo == M_DUERME && !s_abajo && !diario_noche()) { despertar(); s_por_mover = true; }
+    }
+    /* ajustes cambiados desde el panel, o hablando */
+    for (int a, v2; voz_orden(&a, &v2);) {
+        if (a != AJ_JUGUETE) ajustes_poner(a, v2); else if (v2 <= 1 && v2 != AJ.juguete && s_modo != M_RED) ser_mascota(v2, true);
+        diario_avisar(); ahorrar(true);      /* el brillo que toca ahora puede ser otro */
+    }
     uint32_t c = voz_conexion();
     if (!c) return;
+    if (memcmp(&aj, &AJ, sizeof aj) && t - ult > 800) diario_avisar();
     bool hay = diario_novedad();
-    if (hay || c != conexion || (!s_apagada && t - ult > 60000)) { ult = t; conexion = c; diario_contar(b, sizeof b, AJ.juguete); voz_informar(b); }
+    if (hay || c != conexion || (!s_apagada && t - ult > 60000)) { ult = t; conexion = c; aj = AJ; diario_contar(b, sizeof b, AJ.juguete); voz_informar(b); }
 }
 static void pintar_red(uint32_t t)
 {
@@ -495,7 +517,7 @@ static void pintar(uint32_t t)
         static int b = -1; static uint32_t tb;
         if (!tb || t - tb > 30000) { tb = t; b = lolo_bateria(); }
         if (t < s_aviso_hasta) { strlcpy(abajo, s_aviso, sizeof abajo); c1 = 0xFFFFFF; }
-        else if (voz_carta() == CARTA_NUEVA) { strlcpy(abajo, "Toca: hay un mensaje", sizeof abajo); c1 = 0xFF8FB8; }
+        else if (voz_carta() == CARTA_NUEVA) { strlcpy(abajo, voz_carta_dibujo() ? "Toca: hay un dibujo" : "Toca: hay un mensaje", sizeof abajo); c1 = 0xFF8FB8; }
         else if (red_estado() != RED_LISTA) strlcpy(abajo, "Buscando el Wi-Fi", sizeof abajo);
         else if (b >= 0 && b <= 15 && s_usb) snprintf(abajo, sizeof abajo, "Cargando %d%%", b);
         else if (b >= 0 && b <= 15) { snprintf(abajo, sizeof abajo, "Batería %d%%", b); c1 = 0xFF6A6A; }
@@ -556,10 +578,10 @@ static void mando(uint32_t t)
         if (sscanf(l, "d %d %d %d", &a, &b, &d) == 3) { s_mx0 = a; s_my0 = b; s_mhasta = t + d; }
         else if (sscanf(l, "b %d %d", &a, &b) == 2) { s_mbot = a; s_mbot_hasta = t + b; }
         else if (sscanf(l, "v %23s", nombre) == 1) lienzo_volcar(nombre);
-        else if (sscanf(l, "j %d", &a) == 1) ser_mascota(a);
+        else if (sscanf(l, "j %d", &a) == 1) ser_mascota(a, true);
         else if (sscanf(l, "m %d", &a) == 1) { despertar(); poner(a); }
         else if (sscanf(l, "l %d %d", &a, &b) == 2) { DI.limite = a; DI.seg = b; }
-        else if (l[0] == 'r' && l[1] == '!') { mascota_abrir(t); DI = (diario_t){ .ver = 1, .cabeza = -1, .cara = -1, .noche = { -1, -1 }, .r = { DI.r[0], DI.r[1] } }; diario_guardar(); }
+        else if (l[0] == 'r' && l[1] == '!') { mascota_abrir(t); DI = (diario_t){ .ver = 2, .cabeza = -1, .cara = -1, .noche = { -1, -1 }, .r = { DI.r[0], DI.r[1] } }; diario_guardar(); }
         int v[3]; mascota_valores(v);
         printf("MANDO %s | modo %d juguete %d dia %d seg %d pasos %d stickers %x etapa %d cuidado %d disfraz %d %d rut %d %d limite %d extra %d | %d %d %d | carta %d foto %d\n", l, s_modo, AJ.juguete, (int)DI.dia, DI.seg, DI.pasos, DI.stickers, DI.etapa, (int)DI.cuidado, DI.cabeza, DI.cara, DI.rut[0], DI.rut[1], DI.limite, DI.extra, v[0], v[1], v[2], voz_carta(), foto_estado());
     }
@@ -611,12 +633,10 @@ static void vida(void *a)
         if (s_modo != M_RED && voz_aviso(s_noticia, sizeof s_noticia)) {
             if (s_abajo || AJ.juguete || tarea(s_modo)) { guardar_nota(s_noticia); s_noticia[0] = 0; } else {
             despertar(); s_uso = t; poner(M_HABLA); s_oido_t = t; } }
-        int oa, ov;
-        if (voz_orden(&oa, &ov)) ajustes_poner(oa, ov);
         ajustes_rato(t);
         if (s_prende && t >= s_prende) { s_prende = 0; pantalla_mostrar(); ahorrar(true); }
         ahorrar(false);
-        if (s_modo == M_AJUSTES || s_modo == M_MASCOTA || s_modo == M_CLAVE) {}           /* el panel se dibuja solo, en tacto() */
+        if (s_modo == M_AJUSTES || s_modo == M_MASCOTA || s_modo == M_CLAVE || s_modo == M_DIBUJO) {}      /* se dibujan solos, en tacto() */
         else if (s_modo == M_RED) pintar_red(t);
         else if (s_modo == M_ENLACE) pintar_enlace(t);
         else if (s_modo == M_PANEL) pintar_panel(t);

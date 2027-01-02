@@ -8,6 +8,7 @@ typedef enum { E_SIGUE, E_SALE, E_GANA } fin_t;
 typedef struct { void (*abrir)(uint32_t t); fin_t (*rato)(const dedo_t *d); } escena_t;
 extern const escena_t BURBUJAS, ESTATUAS, RESPIRAR;      /* juegos.c */
 extern const escena_t RUTINA, DISFRAZ, ALBUM;            /* cosas.c */
+extern const escena_t DIBUJO;                            /* dibujo.c; no es parte del juego: se puede ver aunque este descansando */
 /* Un menu de tres discos. Devuelve 0 a 2 al tocar uno, -1 si se cierra, -2 mientras tanto. */
 void trio_abrir(uint32_t t, const icono_t *const ic[3], const uint32_t fondo[3]);
 int trio_rato(const dedo_t *d);
